@@ -63,13 +63,20 @@ describe('probeHttp against the mock target', () => {
     expect(r.redirects).toHaveLength(5);
   });
 
-  it('drops Authorization and Cookie when a redirect changes origin', async () => {
-    const headers = { authorization: 'Bearer secret', cookie: 'session=abc', 'x-custom': 'kept' };
+  it('drops every user header except Accept when a redirect changes origin, including custom secrets', async () => {
+    const headers = {
+      Authorization: 'Bearer secret',
+      cookie: 'session=abc',
+      'X-Api-Key': 'custom-secret',
+      accept: 'application/json',
+    };
     const r = expectOk(await probe(deps, target.url('/redirect-cross-origin'), { headers }));
     const echoed = JSON.parse(r.body.bytes.toString()).headers;
     expect(echoed.authorization).toBeUndefined();
     expect(echoed.cookie).toBeUndefined();
-    expect(echoed['x-custom']).toBe('kept');
+    expect(echoed['x-api-key']).toBeUndefined();
+    expect(echoed.accept).toBe('application/json');
+    expect(r.body.bytes.toString()).not.toContain('secret');
   });
 
   it('keeps Authorization on a same-origin redirect', async () => {
@@ -153,6 +160,63 @@ describe('probeHttp against the mock target', () => {
     }
   });
 
+  it('settles a 101 Switching Protocols answer as protocol within the deadline', async () => {
+    const { port, close } = await rawServer((socket) => {
+      socket.once('data', () =>
+        socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: x\r\nConnection: Upgrade\r\n\r\n'),
+      );
+    });
+    try {
+      const started = performance.now();
+      const r = expectFailure(await probe(deps, `http://127.0.0.1:${port}/`, { timeoutMs: 1000 }));
+      expect(r.reason).toBe('protocol');
+      expect(performance.now() - started).toBeLessThan(1300);
+    } finally {
+      close();
+    }
+  });
+
+  it('never sends user-supplied Host, Content-Length, Transfer-Encoding or proxy headers', async () => {
+    let received = '';
+    const { port, close } = await rawServer((socket) => {
+      socket.on('data', (chunk) => {
+        received += chunk.toString('latin1');
+        if (received.includes('\r\n\r\n')) socket.end('HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n');
+      });
+    });
+    try {
+      const headers = {
+        Host: 'internal.example',
+        'Content-Length': '0',
+        'Transfer-Encoding': 'identity',
+        'Proxy-Authorization': 'Basic eA==',
+        Upgrade: 'websocket',
+        'x-kept': 'yes',
+      };
+      const body = 'GET /smuggled HTTP/1.1\r\nHost: internal\r\n\r\n';
+      await probe(deps, `http://127.0.0.1:${port}/`, { method: 'POST', headers, body });
+      const head = received.slice(0, received.indexOf('\r\n\r\n')).toLowerCase();
+      expect(head).toContain(`host: 127.0.0.1:${port}`);
+      expect(head).not.toContain('internal.example');
+      expect(head).not.toContain('content-length: 0');
+      expect(head).not.toContain('transfer-encoding: identity');
+      expect(head).not.toContain('proxy-authorization');
+      expect(head).not.toContain('upgrade');
+      expect(head).toContain('x-kept: yes');
+    } finally {
+      close();
+    }
+  });
+
+  it('gives connect_timeout within the deadline when DNS never answers', async () => {
+    const never = { resolve4: () => new Promise<string[]>(() => {}), resolve6: () => new Promise<string[]>(() => {}) };
+    const slowDns = { ...deps, resolver: never };
+    const started = performance.now();
+    const r = expectFailure(await probe(slowDns, `http://slow-dns.test:${target.httpPort}/ok`, { timeoutMs: 800 }));
+    expect(r.reason).toBe('connect_timeout');
+    expect(performance.now() - started).toBeLessThan(1100);
+  });
+
   it('succeeds over HTTPS with the test CA and reads the certificate details', async () => {
     const r = expectOk(await probe(deps, `https://127.0.0.1:${target.httpsPorts!.good}/ok`));
     expect(r.timings.tlsMs).toBeGreaterThan(0);
@@ -179,6 +243,24 @@ describe('probeHttp against the mock target', () => {
     expect(r.reason).toBe('tls');
   });
 });
+
+async function rawServer(onConnection: (socket: net.Socket) => void) {
+  const sockets = new Set<net.Socket>();
+  const server = net.createServer((socket) => {
+    sockets.add(socket);
+    socket.on('error', () => {});
+    onConnection(socket);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as net.AddressInfo;
+  return {
+    port,
+    close: () => {
+      for (const socket of sockets) socket.destroy();
+      server.close();
+    },
+  };
+}
 
 async function closedPort(): Promise<number> {
   const server = net.createServer();

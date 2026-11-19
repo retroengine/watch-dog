@@ -44,7 +44,7 @@ describe('createSafeLookup', () => {
   });
 
   it('blocks a private address even when only the other family was asked for', async () => {
-    const { error } = await lookupWith(fakeResolver(['8.8.8.8', '127.0.0.1']), { family: 4 });
+    const { error } = await lookupWith(fakeResolver(['8.8.8.8'], ['::1']), { family: 4 });
     expect((error as unknown as ProbeError).reason).toBe('blocked_target');
   });
 

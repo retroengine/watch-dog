@@ -29,6 +29,7 @@ describe('SSRF guard', () => {
       'v6.test': ['::1'],
       'mapped.test': ['::ffff:127.0.0.1'],
       'metadata.test': ['169.254.169.254'],
+      'both-families.test': ['127.0.0.2', '::1'],
     });
     const deps = testDeps(strict, { resolver });
     const urls = [
@@ -50,6 +51,18 @@ describe('SSRF guard', () => {
       `http://mapped.test:${port}/ok`,
       `http://metadata.test:${port}/latest/meta-data/`,
       `http://169.254.169.254/latest/meta-data/`,
+      `http://0:${port}/ok`,
+      `http://[::]:${port}/ok`,
+      `http://[::127.0.0.1]:${port}/ok`,
+      `http://%31%32%37.0.0.1:${port}/ok`,
+      `http://１２７.０.０.１:${port}/ok`,
+      `http://127。0。0。1:${port}/ok`,
+      `http://ｌｏｃａｌｈｏｓｔ:${port}/ok`,
+      `http://loc%61lhost:${port}/ok`,
+      `http://127.0.0.1..:${port}/ok`,
+      `http://[64:ff9b::7f00:1]:${port}/ok`,
+      `http://[2002:7f00:1::]:${port}/ok`,
+      `http://both-families.test:${port}/ok`, // the allowed 127.0.0.2 plus ::1: one bad answer refuses all
     ];
     const before = internal.connectionCount();
     for (const url of urls) {
@@ -70,6 +83,18 @@ describe('SSRF guard', () => {
     expect(r.redirects).toHaveLength(1);
     expect(entry.connectionCount() - entryBefore).toBe(1);
     expect(internal.connectionCount() - before).toBe(0);
+  });
+
+  it('blocks a redirect to IPv4-mapped cloud metadata', async () => {
+    const deps = testDeps(strict);
+    const r = expectFailure(
+      await probe(
+        deps,
+        entry.url(`/redirect-to?url=${encodeURIComponent('http://[::ffff:a9fe:a9fe]/latest/meta-data/')}`),
+      ),
+    );
+    expect(r.reason).toBe('blocked_target');
+    expect(r.redirects).toHaveLength(1);
   });
 
   it('blocks a redirect to a hostname that resolves to an internal address', async () => {
