@@ -11,6 +11,10 @@
   },
   "dependencies": {
     "@watchdog/db": "workspace:*",
-    "@watchdog/shared": "workspace:*"
+    "@watchdog/shared": "workspace:*",
+    "nodemailer": "^10.6.0"
+  },
+  "devDependencies": {
+    "@types/nodemailer": "^8.0.2"
   }
 }
