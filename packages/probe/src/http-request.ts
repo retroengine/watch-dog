@@ -52,7 +52,7 @@ export function sendOnce(input: OnceInput, deps: ProbeDeps): Promise<OnceResult>
       headers: {
         'user-agent': deps.userAgent,
         'accept-encoding': 'gzip, deflate, br',
-        ...input.headers,
+        ...withoutControlHeaders(input.headers),
         connection: 'close',
       },
       agent: false, // a fresh connection every time, so every phase is measured
@@ -70,8 +70,12 @@ export function sendOnce(input: OnceInput, deps: ProbeDeps): Promise<OnceResult>
         marks,
       );
       req.destroy(deadlineError);
+      // Settle here too: if Node already destroyed the request (e.g. after a 101 upgrade),
+      // destroy() emits nothing and the deadline would never end the check.
+      fail(deadlineError);
     }, remaining);
 
+    let gotResponse = false;
     req.on('socket', (socket) => {
       socket.once('connect', () => {
         marks.connect = performance.now();
@@ -85,7 +89,17 @@ export function sendOnce(input: OnceInput, deps: ProbeDeps): Promise<OnceResult>
     req.once('finish', () => {
       marks.sent = performance.now();
     });
+    // A 101 Switching Protocols never emits 'response'; treat it as an invalid answer.
+    req.on('upgrade', (_res, socket) => {
+      socket.destroy();
+      fail(new ProbeError('protocol', 'The server switched protocols instead of answering', marks));
+    });
+    // Backstop: the connection closed without a response and without an error event.
+    req.once('close', () => {
+      if (!gotResponse) fail(new ProbeError('reset', 'The connection closed before a response', marks));
+    });
     req.once('response', (res: IncomingMessage) => {
+      gotResponse = true;
       marks.headers = performance.now();
       res.on('error', () => {}); // errors surface through readBody; never let one escape as uncaught
       readBody(res, deps.maxBodyBytes).then((body) => {
@@ -102,17 +116,45 @@ export function sendOnce(input: OnceInput, deps: ProbeDeps): Promise<OnceResult>
   });
 }
 
+// Headers that change how the request is framed or routed. A user setting them could smuggle a second
+// request (Content-Length, Transfer-Encoding), redirect TLS verification (Host) or reach a proxy.
+const CONTROL_HEADERS = new Set([
+  'host',
+  'content-length',
+  'transfer-encoding',
+  'connection',
+  'keep-alive',
+  'te',
+  'trailer',
+  'upgrade',
+  'expect',
+]);
+
+export function withoutControlHeaders(headers: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(headers).filter(([name]) => {
+      const lower = name.toLowerCase();
+      return !CONTROL_HEADERS.has(lower) && !lower.startsWith('proxy-');
+    }),
+  );
+}
+
+// Runs inside a socket listener, where a throw would be uncaught; certificate details are best effort.
 function readTlsInfo(socket: TLSSocket): TlsInfo | undefined {
-  const cert = socket.getPeerCertificate();
-  if (!cert || Object.keys(cert).length === 0) return undefined;
-  return {
-    protocol: socket.getProtocol(),
-    validFrom: new Date(cert.valid_from).toISOString(),
-    validTo: new Date(cert.valid_to).toISOString(),
-    issuer: Object.entries(cert.issuer ?? {})
-      .map(([key, value]) => `${key}=${String(value)}`)
-      .join(', '),
-    subjectAltName: cert.subjectaltname ?? '',
-    fingerprint256: cert.fingerprint256,
-  };
+  try {
+    const cert = socket.getPeerCertificate();
+    if (!cert || Object.keys(cert).length === 0) return undefined;
+    return {
+      protocol: socket.getProtocol(),
+      validFrom: new Date(cert.valid_from).toISOString(),
+      validTo: new Date(cert.valid_to).toISOString(),
+      issuer: Object.entries(cert.issuer ?? {})
+        .map(([key, value]) => `${key}=${String(value)}`)
+        .join(', '),
+      subjectAltName: cert.subjectaltname ?? '',
+      fingerprint256: cert.fingerprint256,
+    };
+  } catch {
+    return undefined;
+  }
 }
