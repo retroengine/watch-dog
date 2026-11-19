@@ -1,12 +1,36 @@
+import { createDb } from '@watchdog/db';
 import { createApp } from './app';
+import { loadEnv } from './env';
+import { createLogger } from './logger';
 
-const port = 3000;
-const server = createApp().listen(port, () => console.log(`api listening on :${port}`));
+const env = loadEnv(process.env);
+const logger = createLogger(env.LOG_LEVEL);
+const { db } = createDb(env.DATABASE_URL);
 
+const server = createApp({ db, env, logger }).listen(env.PORT, () => logger.info(`api listening on :${env.PORT}`));
+
+let stopping = false;
 function stop(signal: string) {
-  console.log(`received ${signal}, shutting down`);
-  // Stop accepting connections; the process exits once in-flight requests finish.
-  server.close();
+  if (stopping) return;
+  stopping = true;
+  logger.info({ signal }, 'shutting down');
+  // Stop accepting connections and let in-flight requests finish; force-close stragglers after 10 s.
+  const force = setTimeout(() => server.closeAllConnections(), 10_000);
+  force.unref();
+  server.close(() => {
+    void db.destroy().then(() => logger.info('stopped'));
+  });
+  server.closeIdleConnections();
 }
 process.on('SIGTERM', () => stop('SIGTERM'));
 process.on('SIGINT', () => stop('SIGINT'));
+
+// A corrupted process is not worth saving; log and exit, Docker restarts it (section 13.3).
+process.on('unhandledRejection', (reason) => {
+  logger.fatal({ err: reason }, 'unhandled rejection');
+  process.exit(1);
+});
+process.on('uncaughtException', (err) => {
+  logger.fatal({ err }, 'uncaught exception');
+  process.exit(1);
+});
