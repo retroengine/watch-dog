@@ -5,22 +5,27 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch --env-file-if-exists=../../.env src/main.ts | pino-pretty",
-    "typecheck": "tsc --noEmit -p ."
+    "typecheck": "tsc --noEmit -p .",
+    "auth:schema": "tsx --env-file-if-exists=../../.env scripts/print-auth-schema.ts"
   },
   "dependencies": {
     "@watchdog/core": "workspace:*",
     "@watchdog/db": "workspace:*",
     "@watchdog/shared": "workspace:*",
+    "better-auth": "^1.7.25",
     "express": "^5.3.0",
+    "express-rate-limit": "^8.7.4",
+    "kysely": "^0.29.9",
     "pino": "^10.4.0",
     "pino-http": "^11.0.0",
     "zod": "^4.6.7",
-    "kysely": "^0.29.9"
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
     "@types/supertest": "^7.2.1",
     "pino-pretty": "^13.2.0",
-    "supertest": "^7.3.2"
+    "supertest": "^7.3.2",
+    "@types/pg": "^8.23.1"
   }
 }

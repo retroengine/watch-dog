@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { loadEnv } from './env';
 
-const valid = { APP_URL: 'http://localhost:5173', DATABASE_URL: 'postgres://u:p@localhost:5432/db' };
+const valid = {
+  APP_URL: 'http://localhost:5173',
+  DATABASE_URL: 'postgres://u:p@localhost:5432/db',
+  BETTER_AUTH_SECRET: 'x'.repeat(32),
+  BETTER_AUTH_URL: 'http://localhost:5173',
+  SMTP_URL: 'smtp://localhost:1025',
+  EMAIL_FROM_ACCOUNT: 'Watchdog <account@test.example>',
+};
 
 describe('loadEnv', () => {
   it('fills defaults for optional variables', () => {
@@ -10,6 +17,14 @@ describe('loadEnv', () => {
 
   it('refuses to start without DATABASE_URL and names the variable', () => {
     expect(() => loadEnv({ APP_URL: valid.APP_URL })).toThrow(/DATABASE_URL/);
+  });
+
+  it('refuses a short BETTER_AUTH_SECRET and says how to make one', () => {
+    expect(() => loadEnv({ ...valid, BETTER_AUTH_SECRET: 'short' })).toThrow(/openssl rand/);
+  });
+
+  it('treats empty optional OAuth variables as unset', () => {
+    expect(loadEnv({ ...valid, GOOGLE_CLIENT_ID: '' }).GOOGLE_CLIENT_ID).toBeUndefined();
   });
 
   it('refuses an unknown log level', () => {
