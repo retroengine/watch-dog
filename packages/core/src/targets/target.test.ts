@@ -88,11 +88,16 @@ describe('assertPolicyAllowedIn', () => {
     expect(() => assertPolicyAllowedIn('production', p, { extraCa })).toThrow(name);
   });
 
-  it('allows the safe policy in production and relaxations outside production', () => {
+  it('allows the safe policy anywhere and relaxations only in development and test', () => {
     expect(() => assertPolicyAllowedIn('production', policy, { extraCa: false })).not.toThrow();
+    expect(() => assertPolicyAllowedIn(undefined, policy, { extraCa: false })).not.toThrow();
     const relaxed = { ...policy, allowPrivateTargets: true, allowAnyPort: true };
     expect(() => assertPolicyAllowedIn('test', relaxed, { extraCa: true })).not.toThrow();
-    expect(() => assertPolicyAllowedIn(undefined, relaxed, { extraCa: true })).not.toThrow();
+    expect(() => assertPolicyAllowedIn('development', relaxed, { extraCa: true })).not.toThrow();
+  });
+
+  it.each([undefined, '', 'prod', 'staging'])('treats NODE_ENV %j as production and refuses relaxations', (env) => {
+    expect(() => assertPolicyAllowedIn(env, { ...policy, allowPrivateTargets: true }, { extraCa: false })).toThrow();
   });
 });
 

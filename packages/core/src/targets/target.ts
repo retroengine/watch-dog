@@ -40,11 +40,11 @@ function isIpv4Loopback(address: string): boolean {
 }
 
 /**
- * Refuses every policy relaxation in production (section 12.6): private targets, any port, test
- * addresses and extra CAs exist for development and tests only.
+ * Refuses every policy relaxation outside development and tests (section 12.6): private targets, any port,
+ * test addresses and extra CAs. Fails closed: a missing or misspelt NODE_ENV counts as production.
  */
 export function assertPolicyAllowedIn(nodeEnv: string | undefined, policy: TargetPolicy, extra: { extraCa: boolean }) {
-  if (nodeEnv !== 'production') return;
+  if (nodeEnv === 'development' || nodeEnv === 'test') return;
   const relaxed = [
     policy.allowPrivateTargets && 'allowPrivateTargets',
     policy.allowAnyPort && 'allowAnyPort',
@@ -52,7 +52,7 @@ export function assertPolicyAllowedIn(nodeEnv: string | undefined, policy: Targe
     extra.extraCa && 'extraCa',
   ].filter(Boolean);
   if (relaxed.length > 0) {
-    throw new Error(`Refusing to start: ${relaxed.join(', ')} must never be enabled in production`);
+    throw new Error(`Refusing to start: ${relaxed.join(', ')} allowed only when NODE_ENV is development or test`);
   }
 }
 
