@@ -17,7 +17,7 @@ it at `http://169.254.169.254/` (cloud credentials), `http://10.0.0.5:5432` or a
    IPv4 forms (`http://2130706433/`) slip past string checks.
 2. **Resolve, check, then let `http.request` resolve again.** Catches names, but the second lookup can
    return a different answer (DNS rebinding), so what we checked isn't what we connect to.
-3. **Our own `lookup` passed to `http.request` (chosen).** We resolve with c-ares, refuse if *any* address
+3. **Our own `lookup` passed to `http.request` (chosen).** We resolve with c-ares, refuse if _any_ address
    is not public, and hand Node exactly the checked addresses, so the socket connects to one of them.
 4. **An egress proxy or network firewall in front of the worker.** Strong, and worth adding at deploy
    time, but it doesn't run in tests and can't explain to users why their URL was refused.

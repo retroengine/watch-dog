@@ -12,6 +12,12 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
+    rules: {
+      // `_name` marks a parameter that must exist but isn't used (Express error handlers need all four).
+      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
+    },
+  },
+  {
     files: ['apps/api/**', 'packages/core/**', 'packages/db/**'],
     rules: { 'no-restricted-imports': ['error', { paths: [probe] }] },
   },
