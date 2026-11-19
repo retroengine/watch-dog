@@ -1,0 +1,125 @@
+import { startMockTarget, type MockTarget } from '@watchdog/mock-target';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { expectFailure, expectOk, probe, tableResolver, testDeps } from './test-helpers';
+
+// `internal` stands for a private service on 127.0.0.1 that must never receive a connection.
+// `entry` listens on 127.0.0.2, the one address the policy treats as public, so redirect and
+// rebinding attacks have an allowed starting point. Both share a port, as a rebinding attacker would.
+let entry: MockTarget;
+let internal: MockTarget;
+let port: number;
+
+beforeAll(async () => {
+  entry = await startMockTarget({ host: '127.0.0.2', httpsPorts: false });
+  port = entry.httpPort;
+  internal = await startMockTarget({ host: '127.0.0.1', httpPort: port, httpsPorts: false });
+});
+afterAll(async () => {
+  await entry.close();
+  await internal.close();
+});
+
+const strict = { allowPrivateTargets: false, allowAnyPort: true, allowAddresses: new Set(['127.0.0.2']) };
+
+describe('SSRF guard', () => {
+  it('blocks every form of an internal address before any connection is made', async () => {
+    const { resolver } = tableResolver({
+      'evil.test': ['127.0.0.1'],
+      'mixed.test': ['93.184.215.14', '127.0.0.1'],
+      'v6.test': ['::1'],
+      'mapped.test': ['::ffff:127.0.0.1'],
+      'metadata.test': ['169.254.169.254'],
+    });
+    const deps = testDeps(strict, { resolver });
+    const urls = [
+      `http://127.0.0.1:${port}/ok`,
+      `http://2130706433:${port}/ok`,
+      `http://0x7f.1:${port}/ok`,
+      `http://127.1:${port}/ok`,
+      `http://0177.0.0.1:${port}/ok`,
+      `http://0.0.0.0:${port}/ok`,
+      `http://[::1]:${port}/ok`,
+      `http://[::ffff:127.0.0.1]:${port}/ok`,
+      `http://[::ffff:7f00:1]:${port}/ok`,
+      `http://localhost:${port}/ok`,
+      `http://localhost.:${port}/ok`,
+      `http://evil.test:${port}/ok`,
+      `http://evil.test.:${port}/ok`,
+      `http://mixed.test:${port}/ok`,
+      `http://v6.test:${port}/ok`,
+      `http://mapped.test:${port}/ok`,
+      `http://metadata.test:${port}/latest/meta-data/`,
+      `http://169.254.169.254/latest/meta-data/`,
+    ];
+    const before = internal.connectionCount();
+    for (const url of urls) {
+      const r = expectFailure(await probe(deps, url));
+      expect(r.reason, url).toBe('blocked_target');
+    }
+    expect(internal.connectionCount() - before).toBe(0);
+  });
+
+  it('blocks a redirect from an allowed site to an internal address at the second hop', async () => {
+    const deps = testDeps(strict);
+    const before = internal.connectionCount();
+    const entryBefore = entry.connectionCount();
+    const r = expectFailure(
+      await probe(deps, entry.url(`/redirect-to?url=${encodeURIComponent(`http://127.0.0.1:${port}/ok`)}`)),
+    );
+    expect(r.reason).toBe('blocked_target');
+    expect(r.redirects).toHaveLength(1);
+    expect(entry.connectionCount() - entryBefore).toBe(1);
+    expect(internal.connectionCount() - before).toBe(0);
+  });
+
+  it('blocks a redirect to a hostname that resolves to an internal address', async () => {
+    const { resolver } = tableResolver({ 'evil.test': ['127.0.0.1'] });
+    const deps = testDeps(strict, { resolver });
+    const before = internal.connectionCount();
+    const r = expectFailure(
+      await probe(deps, entry.url(`/redirect-to?url=${encodeURIComponent(`http://evil.test:${port}/ok`)}`)),
+    );
+    expect(r.reason).toBe('blocked_target');
+    expect(internal.connectionCount() - before).toBe(0);
+  });
+
+  it('never connects to the private address when DNS answers allowed first and private second', async () => {
+    let call = 0;
+    // resolve4 and resolve6 are both asked per lookup; switch answers per lookup, not per call.
+    const { resolver, calls } = tableResolver({
+      'rebind.test': () => (Math.floor(call++ / 2) === 0 ? ['127.0.0.2'] : ['127.0.0.1']),
+    });
+    const deps = testDeps(strict, { resolver });
+    const before = internal.connectionCount();
+
+    const first = expectOk(await probe(deps, `http://rebind.test:${port}/ok`));
+    expect(first.remoteAddress).toBe('127.0.0.2');
+    expect(first.timings.dnsMs).toBeGreaterThan(0);
+
+    const second = expectFailure(await probe(deps, `http://rebind.test:${port}/ok`));
+    expect(second.reason).toBe('blocked_target');
+    expect(calls.length).toBeGreaterThanOrEqual(4);
+    expect(internal.connectionCount() - before).toBe(0);
+  });
+
+  it('re-resolves on every redirect hop, so rebinding between hops is blocked too', async () => {
+    let call = 0;
+    const { resolver } = tableResolver({
+      'rebind.test': () => (Math.floor(call++ / 2) === 0 ? ['127.0.0.2'] : ['127.0.0.1']),
+    });
+    const deps = testDeps(strict, { resolver });
+    const before = internal.connectionCount();
+    const r = expectFailure(await probe(deps, `http://rebind.test:${port}/redirect/1`));
+    expect(r.reason).toBe('blocked_target');
+    expect(r.redirects).toHaveLength(1);
+    expect(internal.connectionCount() - before).toBe(0);
+  });
+
+  it('refuses ports outside 80, 443, 8080 and 8443 by default', async () => {
+    const deps = testDeps({ allowPrivateTargets: false, allowAnyPort: false });
+    const before = entry.connectionCount();
+    const r = expectFailure(await probe(deps, entry.url('/ok')));
+    expect(r.reason).toBe('blocked_target');
+    expect(entry.connectionCount() - before).toBe(0);
+  });
+});
