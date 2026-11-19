@@ -1,0 +1,20 @@
+# dependencies
+node_modules/
+
+# build output
+dist/
+build/
+.react-router/
+coverage/
+
+# environment: only .env.example is committed
+.env
+.env.*
+!.env.example
+
+# logs and OS files
+*.log
+.DS_Store
+
+# local Claude Code settings
+.claude/settings.local.json
