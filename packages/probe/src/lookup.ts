@@ -21,20 +21,21 @@ export function createSafeLookup(resolver: Resolver, policy: TargetPolicy, marks
     resolveAll(resolver, hostname).then(
       (all) => {
         marks.dnsEnd = performance.now();
-        const family = familyOf(options.family);
-        const wanted = family === 0 ? all : all.filter((a) => a.family === family);
-        const first = wanted[0];
-        if (!first) {
-          callback(new ProbeError('dns', `No address for ${hostname}`, marks, 'ENOTFOUND'), '', 4);
-          return;
-        }
-        const refused = wanted.find((a) => !isAllowedAddress(a.address, policy));
+        // Check every answer, not only the family Node asked for: one private address refuses the name.
+        const refused = all.find((a) => !isAllowedAddress(a.address, policy));
         if (refused) {
           callback(
             new ProbeError('blocked_target', `${hostname} resolves to a private or reserved address`, marks),
             '',
             4,
           );
+          return;
+        }
+        const family = familyOf(options.family);
+        const wanted = family === 0 ? all : all.filter((a) => a.family === family);
+        const first = wanted[0];
+        if (!first) {
+          callback(new ProbeError('dns', `No address for ${hostname}`, marks, 'ENOTFOUND'), '', 4);
           return;
         }
         // Happy Eyeballs (autoSelectFamily) asks for every address with `all: true`.

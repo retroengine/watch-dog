@@ -13,6 +13,7 @@ const allowPrivate = args.includes('--allow-private');
 const deps = createProbeDeps({
   policy: { ...SAFE_TARGET_POLICY, allowPrivateTargets: allowPrivate, allowAnyPort: allowPrivate },
   userAgent: 'WatchdogBot/1.0 (try script)',
+  nodeEnv: process.env.NODE_ENV,
 });
 
 const result = await probeHttp({ url, method: 'GET', timeoutMs: 10_000, followRedirects: true, maxRedirects: 5 }, deps);

@@ -1,5 +1,5 @@
 import dns from 'node:dns';
-import { parseTarget, type TargetPolicy } from '@watchdog/core';
+import { assertPolicyAllowedIn, parseTarget, type TargetPolicy } from '@watchdog/core';
 import { classify } from './classify';
 import { ProbeError } from './errors';
 import { sendOnce, type OnceResult } from './http-request';
@@ -9,9 +9,18 @@ import type { Hop, HttpMethod, ProbeDeps, ProbeRequest, ProbeResult } from './ty
 export const MAX_BODY_BYTES = 1024 * 1024;
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
-const CREDENTIAL_HEADERS = new Set(['authorization', 'cookie', 'proxy-authorization']);
+// Harmless headers kept when a redirect changes origin. Everything else the user set (Authorization,
+// Cookie, and custom secrets like X-Api-Key, which can have any name) is dropped so it never leaks.
+const CROSS_ORIGIN_SAFE_HEADERS = new Set(['accept', 'accept-language']);
 
-export function createProbeDeps(options: { policy: TargetPolicy; userAgent: string; extraCa?: string }): ProbeDeps {
+export function createProbeDeps(options: {
+  policy: TargetPolicy;
+  userAgent: string;
+  /** process.env.NODE_ENV; relaxed policies and extra CAs are refused in production. */
+  nodeEnv: string | undefined;
+  extraCa?: string;
+}): ProbeDeps {
+  assertPolicyAllowedIn(options.nodeEnv, options.policy, { extraCa: options.extraCa !== undefined });
   return {
     resolver: new dns.promises.Resolver({ timeout: 3000, tries: 2 }),
     policy: options.policy,
@@ -55,7 +64,7 @@ export async function probeHttp(request: ProbeRequest, deps: ProbeDeps): Promise
 
       const next = parseTarget(resolveLocation(location, url), deps.policy); // full validation on every hop
       if (seen.has(next.href)) throw new ProbeError('redirect_loop', `Redirect loop at ${next.href}`, once.marks);
-      if (next.origin !== url.origin) headers = withoutCredentials(headers);
+      if (next.origin !== url.origin) headers = headersForNewOrigin(headers);
       if (once.statusCode === 303 || ((once.statusCode === 301 || once.statusCode === 302) && method === 'POST')) {
         method = 'GET';
         body = undefined;
@@ -102,7 +111,9 @@ function headerValue(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
 }
 
-/** Drops Authorization and Cookie when a redirect changes origin, so users' API keys never leak. */
-export function withoutCredentials(headers: Record<string, string>): Record<string, string> {
-  return Object.fromEntries(Object.entries(headers).filter(([name]) => !CREDENTIAL_HEADERS.has(name.toLowerCase())));
+/** The user headers that may follow a redirect to another origin: only harmless ones. */
+export function headersForNewOrigin(headers: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(headers).filter(([name]) => CROSS_ORIGIN_SAFE_HEADERS.has(name.toLowerCase())),
+  );
 }

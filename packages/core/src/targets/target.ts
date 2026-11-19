@@ -16,8 +16,9 @@ export type TargetPolicy = {
   /** Hostnames refused for everyone (admin abuse list, M11). Lower-case, no trailing dot. */
   blockedHosts: ReadonlySet<string>;
   /**
-   * Tests only: exact private addresses treated as public. Lets the SSRF suite reach one
-   * loopback address while proving every other private address is still refused.
+   * Tests only: exact loopback addresses (127.0.0.0/8) treated as public. Lets the SSRF suite reach
+   * one loopback address while proving every other private address is still refused. Anything outside
+   * 127.0.0.0/8 is ignored, so this can never open cloud metadata or a private network.
    */
   allowAddresses?: ReadonlySet<string>;
 };
@@ -30,7 +31,38 @@ export const SAFE_TARGET_POLICY: TargetPolicy = {
 
 /** True if the policy lets the probe connect to this resolved address. */
 export function isAllowedAddress(address: string, policy: TargetPolicy): boolean {
-  return policy.allowPrivateTargets || isPublicAddress(address) || (policy.allowAddresses?.has(address) ?? false);
+  if (policy.allowPrivateTargets || isPublicAddress(address)) return true;
+  return (policy.allowAddresses?.has(address) ?? false) && isIpv4Loopback(address);
+}
+
+function isIpv4Loopback(address: string): boolean {
+  return net.isIPv4(address) && address.startsWith('127.');
+}
+
+/**
+ * Refuses every policy relaxation in production (section 12.6): private targets, any port, test
+ * addresses and extra CAs exist for development and tests only.
+ */
+export function assertPolicyAllowedIn(nodeEnv: string | undefined, policy: TargetPolicy, extra: { extraCa: boolean }) {
+  if (nodeEnv !== 'production') return;
+  const relaxed = [
+    policy.allowPrivateTargets && 'allowPrivateTargets',
+    policy.allowAnyPort && 'allowAnyPort',
+    (policy.allowAddresses?.size ?? 0) > 0 && 'allowAddresses',
+    extra.extraCa && 'extraCa',
+  ].filter(Boolean);
+  if (relaxed.length > 0) {
+    throw new Error(`Refusing to start: ${relaxed.join(', ')} must never be enabled in production`);
+  }
+}
+
+function isBlockedHost(host: string, blockedHosts: ReadonlySet<string>): boolean {
+  if (blockedHosts.has(host)) return true;
+  // Subdomains of a blocked host are blocked too: blocking watchdog.example also blocks api.watchdog.example.
+  for (let dot = host.indexOf('.'); dot !== -1; dot = host.indexOf('.', dot + 1)) {
+    if (blockedHosts.has(host.slice(dot + 1))) return true;
+  }
+  return false;
 }
 
 /**
@@ -59,7 +91,7 @@ export function parseTarget(raw: string, policy: TargetPolicy): URL {
   if (
     host === '' ||
     host === 'localhost' ||
-    policy.blockedHosts.has(host) ||
+    isBlockedHost(host, policy.blockedHosts) ||
     BLOCKED_SUFFIXES.some((s) => host.endsWith(s))
   ) {
     throw new TargetNotAllowedError('This host is not allowed');
