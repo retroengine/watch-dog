@@ -1,0 +1,153 @@
+import { gzipSync } from 'node:zlib';
+import express, { type Request, type Response } from 'express';
+
+export type MockState = {
+  /** Host and port of the second origin, for /redirect-cross-origin. */
+  secondOrigin: () => string;
+  sites: Map<string, boolean>;
+  flakyCounters: Map<string, number>;
+};
+
+const JSON_FIXTURES: Record<string, string> = {
+  ok: JSON.stringify({ status: 'ok', data: { items: [{ status: 'up', count: 3 }] } }),
+  degraded: JSON.stringify({ status: 'degraded', data: { items: [] } }),
+  invalid: '{"status": "ok", "data": ',
+};
+
+let bomb: Buffer | undefined;
+/**
+ * About 1 MB on the wire that expands to about 1 GB. Gzip allows several members back to back and
+ * Node's gunzip decodes them in sequence, so one ~1 KB member (1 MB of zeros) repeated 1024 times
+ * builds in milliseconds.
+ */
+function gzipBomb(): Buffer {
+  bomb ??= Buffer.concat(Array.from({ length: 1024 }, () => member));
+  return bomb;
+}
+const member = gzipSync(Buffer.alloc(1024 * 1024), { level: 9 });
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The fake websites of section 14.3. Fake alert providers arrive with M7. */
+export function createMockApp(state: MockState) {
+  const app = express();
+  app.disable('x-powered-by');
+  app.use(express.json());
+
+  app.get('/ok', (_req, res) => {
+    res.type('text/plain').send('ok');
+  });
+
+  app.get('/status/:code', (req, res) => {
+    const code = Number(req.params.code);
+    res.status(code >= 100 && code <= 599 ? code : 400).send(`status ${code}`);
+  });
+
+  app.get('/slow/:ms', async (req, res) => {
+    await sleep(Math.min(Number(req.params.ms) || 0, 60_000));
+    res.type('text/plain').send('slow ok');
+  });
+
+  app.get('/hang', () => {
+    // Never respond. The socket stays open until the client gives up.
+  });
+
+  app.get('/trickle', (_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.flushHeaders();
+    const timer = setInterval(() => res.write('.'), 2000);
+    res.on('close', () => clearInterval(timer));
+  });
+
+  app.get('/redirect/:n', (req, res) => {
+    const n = Number(req.params.n) || 0;
+    res.redirect(302, n > 1 ? `/redirect/${n - 1}` : '/ok');
+  });
+
+  app.get('/redirect-loop', (_req, res) => {
+    res.redirect(302, '/redirect-loop');
+  });
+
+  // Any method, so a POST can be redirected with 303 and must come back as a GET.
+  app.all('/redirect-to', (req, res) => {
+    const url = typeof req.query.url === 'string' ? req.query.url : '/ok';
+    const status = Number(req.query.status) || 302;
+    res.redirect(status, url);
+  });
+
+  app.get('/redirect-cross-origin', (_req, res) => {
+    res.redirect(302, `http://${state.secondOrigin()}/headers`);
+  });
+
+  app.all('/headers', (req, res) => {
+    res.json({ method: req.method, headers: req.headers });
+  });
+
+  app.get('/big/:mb', (req, res) => {
+    let remaining = Math.min(Number(req.params.mb) || 1, 1024) * 1024 * 1024;
+    const chunk = Buffer.alloc(64 * 1024, 'a');
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    const pump = () => {
+      while (remaining > 0 && !res.destroyed) {
+        remaining -= chunk.length;
+        if (!res.write(chunk)) return void res.once('drain', pump);
+      }
+      if (!res.destroyed) res.end();
+    };
+    pump();
+  });
+
+  app.get('/gzip-bomb', (_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html', 'content-encoding': 'gzip' });
+    res.end(gzipBomb());
+  });
+
+  app.get('/keyword', (req, res) => {
+    const text = typeof req.query.text === 'string' ? req.query.text : 'hello';
+    const charset = req.query.charset === 'windows-1252' ? 'windows-1252' : 'utf-8';
+    const html = `<!doctype html><html><body><p>${escapeHtml(text)}</p></body></html>`;
+    res.setHeader('content-type', `text/html; charset=${charset}`);
+    res.end(charset === 'windows-1252' ? Buffer.from(html, 'latin1') : Buffer.from(html, 'utf8'));
+  });
+
+  app.get('/json/:name', (req, res) => {
+    const body = JSON_FIXTURES[req.params.name];
+    if (body === undefined) return void res.status(404).json({ error: 'no such fixture' });
+    res.type('application/json').send(body);
+  });
+
+  app.get('/flaky', (req, res) => {
+    const every = Math.max(Number(req.query.every) || 3, 1);
+    const key = String(req.query.key ?? 'default');
+    const count = (state.flakyCounters.get(key) ?? 0) + 1;
+    state.flakyCounters.set(key, count);
+    if (count % every === 0) res.status(503).send('flaky failure');
+    else res.send('flaky ok');
+  });
+
+  app.get('/site/:name', (req, res) => {
+    const up = state.sites.get(req.params.name) ?? true;
+    res.status(up ? 200 : 503).send(up ? `${req.params.name} is up` : `${req.params.name} is down`);
+  });
+
+  app.post('/control/site/:name', (req: Request, res: Response) => {
+    const body: unknown = req.body;
+    const up = typeof body === 'object' && body !== null && 'up' in body ? Boolean(body.up) : true;
+    state.sites.set(req.params.name as string, up);
+    res.json({ name: req.params.name, up });
+  });
+
+  app.get('/latency', async (req, res) => {
+    const median = Number(req.query.median) || 50;
+    const p99 = Number(req.query.p99) || median * 4;
+    const ms = Math.random() < 0.01 ? p99 : median * (0.5 + Math.random());
+    await sleep(Math.min(ms, 60_000));
+    res.send('ok');
+  });
+
+  return app;
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}

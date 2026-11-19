@@ -18,3 +18,6 @@ coverage/
 
 # local Claude Code settings
 .claude/settings.local.json
+
+# generated test certificates
+tools/mock-target/.certs/
