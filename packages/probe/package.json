@@ -7,9 +7,14 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit -p ."
+    "typecheck": "tsc --noEmit -p .",
+    "try": "tsx scripts/try.ts"
   },
   "dependencies": {
+    "@watchdog/core": "workspace:*",
     "@watchdog/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@watchdog/mock-target": "workspace:*"
   }
 }
