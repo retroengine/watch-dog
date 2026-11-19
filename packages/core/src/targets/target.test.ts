@@ -1,0 +1,67 @@
+import { describe, expect, it } from 'vitest';
+import { hostOf, isAllowedAddress, parseTarget, SAFE_TARGET_POLICY, TargetNotAllowedError } from './target';
+
+const policy = SAFE_TARGET_POLICY;
+
+describe('parseTarget', () => {
+  it.each([
+    ['ftp://example.com/', 'ftp scheme'],
+    ['file:///etc/passwd', 'file scheme'],
+    ['javascript:alert(1)', 'javascript scheme'],
+    ['not a url', 'garbage'],
+    ['http://user:pass@example.com/', 'credentials in the URL'],
+    ['http://example.com:22/', 'port 22'],
+    ['http://2130706433/', 'decimal IPv4 for 127.0.0.1'],
+    ['http://0x7f.1/', 'hex short IPv4 for 127.0.0.1'],
+    ['http://127.1/', 'short IPv4 for 127.0.0.1'],
+    ['http://0177.0.0.1/', 'octal IPv4 for 127.0.0.1'],
+    ['http://[::1]/', 'IPv6 loopback'],
+    ['http://[::ffff:127.0.0.1]/', 'IPv4-mapped loopback'],
+    ['http://169.254.169.254/latest/meta-data/', 'cloud metadata'],
+    ['http://localhost/', 'localhost'],
+    ['http://localhost./', 'localhost with a trailing dot'],
+    ['http://LOCALHOST/', 'upper-case localhost'],
+    ['http://app.localhost/', '.localhost suffix'],
+    ['http://printer.local/', '.local suffix'],
+    ['http://db.internal/', '.internal suffix'],
+    ['http://router.home.arpa/', '.home.arpa suffix'],
+  ])('rejects %s (%s)', (raw) => {
+    expect(() => parseTarget(raw, policy)).toThrow(TargetNotAllowedError);
+  });
+
+  it.each([
+    'https://example.com:443/',
+    'http://example.com/',
+    'https://example.com:8443/health',
+    'http://8.8.8.8:8080/',
+  ])('accepts %s', (raw) => {
+    expect(parseTarget(raw, policy)).toBeInstanceOf(URL);
+  });
+
+  it('rejects hosts on the blocked list, ignoring case and a trailing dot', () => {
+    const blocked = { ...policy, blockedHosts: new Set(['evil.example']) };
+    expect(() => parseTarget('https://EVIL.example./', blocked)).toThrow(TargetNotAllowedError);
+  });
+
+  it('allows private IP literals and any port only when the policy says so', () => {
+    const relaxed = { ...policy, allowPrivateTargets: true, allowAnyPort: true };
+    expect(parseTarget('http://127.0.0.1:4000/ok', relaxed).port).toBe('4000');
+    expect(() => parseTarget('http://localhost:4000/', relaxed)).toThrow(TargetNotAllowedError);
+  });
+});
+
+describe('isAllowedAddress', () => {
+  it('allows a listed test address but still refuses every other private address', () => {
+    const p = { ...policy, allowAddresses: new Set(['127.0.0.2']) };
+    expect(isAllowedAddress('127.0.0.2', p)).toBe(true);
+    expect(isAllowedAddress('127.0.0.1', p)).toBe(false);
+    expect(isAllowedAddress('8.8.8.8', p)).toBe(true);
+  });
+});
+
+describe('hostOf', () => {
+  it('strips IPv6 brackets and trailing dots', () => {
+    expect(hostOf(new URL('http://[2606:4700::1]/'))).toBe('2606:4700::1');
+    expect(hostOf(new URL('http://Example.COM../'))).toBe('example.com');
+  });
+});
