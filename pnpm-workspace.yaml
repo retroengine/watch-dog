@@ -4,3 +4,8 @@ packages:
   - tools/*
 allowBuilds:
   esbuild: true
+  # Testcontainers' Docker client: native SSH helpers and a version-check script. We use the local
+  # Docker socket, so none of them needs to build.
+  cpu-features: false
+  protobufjs: false
+  ssh2: false

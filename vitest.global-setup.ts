@@ -1,5 +1,21 @@
-// Runs once before the integration project (section 14.2).
-// M2 adds the Testcontainers PostgreSQL and the migrated template database here.
-export async function setup(): Promise<void> {}
+// Runs once before the integration project (section 14.2): one PostgreSQL container for the whole run,
+// migrated once. Each test file copies it as a template with createTestDatabase().
+import { PostgreSqlContainer } from '@testcontainers/postgresql';
+import type { TestProject } from 'vitest/node';
+import { migrateToLatest } from './packages/db/src/migrate';
 
-export async function teardown(): Promise<void> {}
+export default async function setup(project: TestProject) {
+  const container = await new PostgreSqlContainer('postgres:17').start();
+  const templateUrl = container.getConnectionUri();
+  await migrateToLatest(templateUrl);
+  project.provide('templateDatabaseUrl', templateUrl);
+  return async () => {
+    await container.stop();
+  };
+}
+
+declare module 'vitest' {
+  export interface ProvidedContext {
+    templateDatabaseUrl: string;
+  }
+}
