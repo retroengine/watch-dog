@@ -32,8 +32,10 @@ cp .env.example .env          # safe development defaults
 docker compose up -d          # PostgreSQL :5432 and Mailpit (inbox at http://localhost:8025)
 docker compose ps             # both should be "healthy"
 pnpm install
-pnpm dev                      # web :5173, api :3000, worker
+pnpm db:migrate               # apply migrations to the development database
+pnpm dev                      # web :5173, api :3000, worker, mock target :4000
 curl -s localhost:3000/api/health   # {"status":"ok"}
+curl -s localhost:3000/api/ready    # {"status":"ready"} once the database answers
 ```
 
 Open http://localhost:5173.
