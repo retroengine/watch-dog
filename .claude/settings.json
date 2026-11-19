@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(pnpm install)",
+      "Bash(pnpm install --frozen-lockfile)",
+      "Bash(pnpm dev)",
+      "Bash(pnpm lint*)",
+      "Bash(pnpm typecheck*)",
+      "Bash(pnpm test*)",
+      "Bash(pnpm build*)",
+      "Bash(pnpm format*)",
+      "Bash(pnpm vitest *)",
+      "Bash(pnpm db:migrate)",
+      "Bash(pnpm db:types)",
+      "Bash(pnpm exec prettier *)",
+      "Bash(pnpm exec eslint *)",
+      "Bash(pnpm exec tsc *)",
+      "Bash(pnpm --filter * typecheck)",
+      "Bash(pnpm --filter * test*)",
+      "Bash(pnpm --filter * build)",
+      "Bash(pnpm --filter * dev)",
+      "Bash(pnpm --filter @watchdog/probe try *)",
+      "Bash(pnpm -v)",
+      "Bash(node -v)",
+      "Bash(git status*)",
+      "Bash(git diff*)",
+      "Bash(git log*)",
+      "Bash(git show*)",
+      "Bash(git branch*)",
+      "Bash(git switch *)",
+      "Bash(git checkout -b *)",
+      "Bash(git add *)",
+      "Bash(git ls-files*)",
+      "Bash(docker compose ps*)",
+      "Bash(docker compose logs*)",
+      "Bash(docker compose up -d*)",
+      "Bash(docker compose stop *)",
+      "Bash(docker compose start *)",
+      "Bash(docker exec watchdog-postgres psql -U watchdog -d watchdog -c *)",
+      "Bash(curl *localhost:*)",
+      "Bash(curl *127.0.0.1:*)",
+      "Bash(jq *)",
+      "WebFetch(domain:nodejs.org)",
+      "WebFetch(domain:www.typescriptlang.org)",
+      "WebFetch(domain:expressjs.com)",
+      "WebFetch(domain:better-auth.com)",
+      "WebFetch(domain:www.better-auth.com)",
+      "WebFetch(domain:zod.dev)",
+      "WebFetch(domain:kysely.dev)",
+      "WebFetch(domain:www.postgresql.org)",
+      "WebFetch(domain:reactrouter.com)",
+      "WebFetch(domain:tanstack.com)",
+      "WebFetch(domain:tailwindcss.com)",
+      "WebFetch(domain:react.dev)",
+      "WebFetch(domain:vitest.dev)",
+      "WebFetch(domain:node.testcontainers.org)",
+      "WebFetch(domain:playwright.dev)",
+      "WebFetch(domain:grafana.com)",
+      "WebFetch(domain:caddyserver.com)",
+      "WebFetch(domain:core.telegram.org)",
+      "WebFetch(domain:developer.mozilla.org)",
+      "WebFetch(domain:cheatsheetseries.owasp.org)",
+      "WebFetch(domain:www.iana.org)",
+      "WebFetch(domain:www.rfc-editor.org)",
+      "WebFetch(domain:github.com)",
+      "WebFetch(domain:raw.githubusercontent.com)"
+    ],
+    "ask": [
+      "Bash(git commit*)",
+      "Bash(git push*)",
+      "Bash(git merge*)",
+      "Bash(git rebase*)",
+      "Bash(git reset*)",
+      "Bash(git stash*)",
+      "Bash(pnpm add *)",
+      "Bash(pnpm remove *)",
+      "Bash(pnpm approve-builds*)",
+      "Bash(pnpm --filter @watchdog/api make-admin *)",
+      "Bash(pnpm --filter @watchdog/seed *)",
+      "Bash(docker compose down*)",
+      "Bash(docker compose --profile *)",
+      "Bash(k6 run *)",
+      "Bash(ssh *)"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.local)",
+      "Read(./.env.test)",
+      "Read(./.env.production)",
+      "Read(./.env.postgres)",
+      "Read(~/.ssh/**)",
+      "Bash(sudo *)",
+      "Bash(git push --force*)",
+      "Bash(git push -f*)",
+      "Bash(rm -rf /*)",
+      "Bash(rm -rf ~*)",
+      "Bash(curl * | bash*)",
+      "Bash(curl * | sh*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/protect-files.sh",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard-bash.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/format.sh",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
