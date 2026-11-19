@@ -1,0 +1,49 @@
+# Watchdog
+
+Website and API monitoring: checks your sites on a schedule, opens an incident at the first failed check,
+and alerts you when something goes down or comes back.
+
+> Work in progress. Built milestone by milestone from `docs/PROJECT.md`; see the Progress Tracker there.
+
+## Architecture
+
+A pnpm monorepo in strict TypeScript (PERN):
+
+| Path              | What it is                                                                   |
+| ----------------- | ---------------------------------------------------------------------------- |
+| `apps/web`        | React 19 + React Router 7 (SPA with pre-rendered marketing pages), Vite      |
+| `apps/api`        | Express 5 API                                                                |
+| `apps/worker`     | Check engine, notifier and scheduled jobs                                    |
+| `packages/shared` | Browser-safe Zod schemas, error codes, `worstCaseDetectSeconds`              |
+| `packages/core`   | Business logic shared by api and worker                                      |
+| `packages/db`     | Kysely database access and migrations                                        |
+| `packages/probe`  | The only code that requests user-supplied addresses; imported only by worker |
+| `docs/decisions/` | Decision records                                                             |
+
+PostgreSQL 17 is the source of truth, the check queue and the alert outbox
+([decision 0001](docs/decisions/0001-pern-monorepo-with-postgres-as-queue.md)).
+
+## Run it locally
+
+Prerequisites: Node.js 24, pnpm (via `corepack enable`), Docker with Compose, Git.
+
+```bash
+cp .env.example .env          # safe development defaults
+docker compose up -d          # PostgreSQL :5432 and Mailpit (inbox at http://localhost:8025)
+docker compose ps             # both should be "healthy"
+pnpm install
+pnpm dev                      # web :5173, api :3000, worker
+curl -s localhost:3000/api/health   # {"status":"ok"}
+```
+
+Open http://localhost:5173.
+
+## Testing
+
+```bash
+pnpm lint && pnpm typecheck && pnpm test
+pnpm vitest run --project unit          # fast, no Docker
+pnpm vitest run --project integration   # needs Docker running
+```
+
+CI (GitHub Actions) runs lint, typecheck, tests and build on every push.
