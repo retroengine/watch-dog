@@ -1,0 +1,16 @@
+{
+  "name": "@watchdog/worker",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=../../.env src/main.ts",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@watchdog/core": "workspace:*",
+    "@watchdog/db": "workspace:*",
+    "@watchdog/probe": "workspace:*",
+    "@watchdog/shared": "workspace:*"
+  }
+}
