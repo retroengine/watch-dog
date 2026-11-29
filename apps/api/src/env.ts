@@ -8,7 +8,8 @@ export const DEV_ONLY_AUTH_SECRET = 'dev-only-insecure-secret-not-for-production
 // Validated at startup; the API refuses to start if anything is wrong (section 12.6).
 const EnvSchema = z
   .object({
-    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    // No default: a missing NODE_ENV must never quietly mean "development" (the guards fail closed).
+    NODE_ENV: z.enum(['development', 'test', 'production']),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     APP_URL: z.url(),
     DATABASE_URL: z.url(),
@@ -23,6 +24,16 @@ const EnvSchema = z
     ENCRYPTION_KEY_CURRENT: z.string().min(1),
     // Development and tests only: lets monitors target private addresses and any port (the mock target).
     ALLOW_PRIVATE_TARGETS: z.stringbool().default(false),
+    // Extra hosts monitors may never target, e.g. the apex or marketing domain. Comma-separated.
+    BLOCKED_TARGET_HOSTS: z
+      .string()
+      .default('')
+      .transform((s) =>
+        s
+          .split(',')
+          .map((h) => h.trim())
+          .filter(Boolean),
+      ),
     SMTP_URL: z.url(),
     EMAIL_FROM_ACCOUNT: z.string().min(3),
   })

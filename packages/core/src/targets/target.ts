@@ -23,6 +23,26 @@ export type TargetPolicy = {
   allowAddresses?: ReadonlySet<string>;
 };
 
+/**
+ * The one way the API and the worker build their policy, so the two can't drift apart. Watchdog's own
+ * domain is always blocked (with its subdomains), plus any hosts in BLOCKED_TARGET_HOSTS.
+ */
+export function buildTargetPolicy(options: {
+  appUrl: string;
+  allowPrivateTargets: boolean;
+  extraBlockedHosts?: readonly string[];
+}): TargetPolicy {
+  const blocked = [hostOf(new URL(options.appUrl)), ...(options.extraBlockedHosts ?? [])]
+    .map((h) => h.trim().toLowerCase().replace(/\.+$/, ''))
+    .filter(Boolean);
+  return {
+    allowPrivateTargets: options.allowPrivateTargets,
+    // Development: the mock target listens on ports outside 80/443/8080/8443.
+    allowAnyPort: options.allowPrivateTargets,
+    blockedHosts: new Set(blocked),
+  };
+}
+
 export const SAFE_TARGET_POLICY: TargetPolicy = {
   allowPrivateTargets: false,
   allowAnyPort: false,

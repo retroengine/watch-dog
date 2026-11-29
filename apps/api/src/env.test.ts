@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DEV_ONLY_AUTH_SECRET, loadEnv } from './env';
 
 const valid = {
+  NODE_ENV: 'development',
   APP_URL: 'http://localhost:5173',
   DATABASE_URL: 'postgres://u:p@localhost:5432/db',
   BETTER_AUTH_SECRET: 'x'.repeat(32),
@@ -14,7 +15,18 @@ const valid = {
 
 describe('loadEnv', () => {
   it('fills defaults for optional variables', () => {
-    expect(loadEnv(valid)).toMatchObject({ NODE_ENV: 'development', PORT: 3000, LOG_LEVEL: 'info' });
+    expect(loadEnv(valid)).toMatchObject({ PORT: 3000, LOG_LEVEL: 'info', BLOCKED_TARGET_HOSTS: [] });
+  });
+
+  it('refuses to start without NODE_ENV, so a missing value never means development', () => {
+    const { NODE_ENV: _omitted, ...rest } = valid;
+    expect(() => loadEnv(rest)).toThrow(/NODE_ENV/);
+  });
+
+  it('splits BLOCKED_TARGET_HOSTS on commas', () => {
+    expect(loadEnv({ ...valid, BLOCKED_TARGET_HOSTS: 'watchdog.io, status.watchdog.io' }).BLOCKED_TARGET_HOSTS).toEqual(
+      ['watchdog.io', 'status.watchdog.io'],
+    );
   });
 
   it('refuses to start without DATABASE_URL and names the variable', () => {

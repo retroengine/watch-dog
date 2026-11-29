@@ -1,7 +1,7 @@
 import {
   assertKeyRingAllowedIn,
   assertPolicyAllowedIn,
-  hostOf,
+  buildTargetPolicy,
   parseKeyRing,
   type KeyRing,
   type TargetPolicy,
@@ -18,11 +18,11 @@ export function buildSecurity(
 ): { keys: KeyRing; targetPolicy: TargetPolicy } {
   const keys = parseKeyRing(env.ENCRYPTION_KEYS, env.ENCRYPTION_KEY_CURRENT);
   assertKeyRingAllowedIn(env.NODE_ENV, keys);
-  const targetPolicy: TargetPolicy = {
+  const targetPolicy = buildTargetPolicy({
+    appUrl: env.APP_URL,
     allowPrivateTargets: env.ALLOW_PRIVATE_TARGETS,
-    allowAnyPort: env.ALLOW_PRIVATE_TARGETS,
-    blockedHosts: new Set([hostOf(new URL(env.APP_URL)), ...extraBlockedHosts]),
-  };
+    extraBlockedHosts: [...env.BLOCKED_TARGET_HOSTS, ...extraBlockedHosts],
+  });
   assertPolicyAllowedIn(env.NODE_ENV, targetPolicy, { extraCa: false });
   return { keys, targetPolicy };
 }
