@@ -1,4 +1,11 @@
-import { openHeaders, TEST_RUNS_CHANNEL, type KeyRing, type StoredTestRunInput } from '@watchdog/core';
+import {
+  evaluateHttp,
+  openHeaders,
+  TEST_RUNS_CHANNEL,
+  type KeyRing,
+  type StoredTestRunInput,
+  type Verdict,
+} from '@watchdog/core';
 import { listen, type Db } from '@watchdog/db';
 import { probeHttp, type ProbeDeps, type ProbeResult } from '@watchdog/probe';
 import { CreateMonitor, type TestRunResult } from '@watchdog/shared';
@@ -16,20 +23,38 @@ type ClaimedRun = { id: string; input: unknown };
 
 const round = (n: number | null | undefined) => (typeof n === 'number' ? Math.round(n * 10) / 10 : null);
 
-function toResult(r: ProbeResult): TestRunResult {
-  const timings = Object.fromEntries(Object.entries(r.timings).map(([k, v]) => [k, round(v)]));
-  if (!r.ok) return { ok: false, reason: r.reason, message: r.message, timings };
+function toResult(r: ProbeResult, v: Verdict): TestRunResult {
+  const timings = Object.fromEntries(Object.entries(r.timings).map(([k, value]) => [k, round(value)]));
   return {
-    ok: true,
-    statusCode: r.statusCode,
+    ok: v.ok,
+    reason: v.ok ? null : v.reason,
+    message: v.ok ? null : v.message,
+    statusCode: r.ok ? r.statusCode : null,
     timings,
-    tls: r.tls,
+    tls: r.ok ? r.tls : null,
     redirects: r.redirects.map((h) => ({ url: h.url, statusCode: h.statusCode })),
-    finalUrl: r.finalUrl,
-    bodyPreview: new TextDecoder('utf-8', { fatal: false }).decode(r.body.bytes.subarray(0, PREVIEW_BYTES)),
-    truncated: r.body.truncated || r.body.bytes.length > PREVIEW_BYTES,
+    finalUrl: r.ok ? r.finalUrl : null,
+    bodyPreview: r.ok
+      ? new TextDecoder('utf-8', { fatal: false }).decode(r.body.bytes.subarray(0, PREVIEW_BYTES))
+      : null,
+    truncated: r.ok ? r.body.truncated || r.body.bytes.length > PREVIEW_BYTES : false,
+    assertions: v.assertions,
   };
 }
+
+const errorResult = (message: string): TestRunResult => ({
+  ok: false,
+  reason: 'unknown',
+  message,
+  statusCode: null,
+  timings: {},
+  tls: null,
+  redirects: [],
+  finalUrl: null,
+  bodyPreview: null,
+  truncated: false,
+  assertions: [],
+});
 
 /**
  * The engine role's "Test now" runner (section M4 step 9). Claims queued runs with SKIP LOCKED, so several
@@ -68,16 +93,15 @@ export function createTestRunner(deps: TestRunnerDeps) {
         },
         deps.probe,
       );
-      await finish(run.id, 'done', toResult(result));
+      // The same rules as scheduled checks, so "Test now" shows exactly why a monitor would fail.
+      const verdict = evaluateHttp(result, monitor.config, { slowThresholdMs: monitor.slowThresholdMs });
+      await finish(run.id, 'done', toResult(result, verdict));
     } catch (err) {
       // One bad run never stops the others (section 13.3). Never log the input: it names secret headers.
       deps.logger.error({ err, testRunId: run.id }, 'test run failed');
-      await finish(run.id, 'error', {
-        ok: false,
-        reason: 'unknown',
-        message: 'The test could not be run',
-        timings: {},
-      }).catch((e: unknown) => deps.logger.error({ err: e, testRunId: run.id }, 'saving test run error failed'));
+      await finish(run.id, 'error', errorResult('The test could not be run')).catch((e: unknown) =>
+        deps.logger.error({ err: e, testRunId: run.id }, 'saving test run error failed'),
+      );
     }
   }
 
@@ -101,7 +125,7 @@ export function createTestRunner(deps: TestRunnerDeps) {
   async function sweep(): Promise<void> {
     await sql`
       UPDATE test_runs SET status = 'error', finished_at = now(),
-        result = ${JSON.stringify({ ok: false, reason: 'unknown', message: 'The test timed out in the worker', timings: {} })}::jsonb
+        result = ${JSON.stringify(errorResult('The test timed out in the worker'))}::jsonb
       WHERE status = 'running' AND started_at < now() - ${STUCK_AFTER}::interval
     `.execute(deps.db);
     await sql`DELETE FROM test_runs WHERE created_at < now() - ${KEEP_FOR}::interval`.execute(deps.db);

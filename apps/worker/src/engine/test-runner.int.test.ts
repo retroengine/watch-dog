@@ -75,7 +75,7 @@ describe('test runner', () => {
     expect(run.result.statusCode).toBe(200);
     expect(run.result.timings.totalMs).toBeGreaterThan(0);
     expect(run.result.timings.connectMs).toBeGreaterThan(0);
-    expect(JSON.parse(run.result.bodyPreview).headers['x-api-key']).toBe('runner-secret-555');
+    expect(JSON.parse(run.result.bodyPreview ?? '{}').headers['x-api-key']).toBe('runner-secret-555');
     expect(await runner.runOnce()).toBe(0);
   });
 
@@ -98,13 +98,38 @@ describe('test runner', () => {
     expect(target.connectionCount() - before).toBe(0);
   });
 
+  it('applies the monitor rules and lists the assertions', async () => {
+    const userId = await newUser();
+    const { id } = await queueTestRun({ db, keys, targetPolicy: relaxed }, userId, {
+      kind: 'monitor',
+      monitor: CreateMonitor.parse({
+        name: 't',
+        type: 'http',
+        url: target.url('/json/degraded'),
+        config: { jsonAssertions: [{ path: 'status', op: 'eq', value: 'ok' }] },
+      }),
+    });
+    await createTestRunner({ db, keys, probe: probeDeps(relaxed), logger }).runOnce();
+    const run = await getTestRun(db, userId, id);
+    expect(run.result).toMatchObject({
+      ok: false,
+      reason: 'json',
+      message: 'status was "degraded", expected "ok".',
+      statusCode: 200,
+      assertions: [
+        { name: 'status', ok: true },
+        { name: 'json:status', ok: false },
+      ],
+    });
+  });
+
   it('caps the body preview at 2 KB', async () => {
     const userId = await newUser();
     const { id } = await queueTestRun({ db, keys, targetPolicy: relaxed }, userId, request(target.url('/big/1')));
     await createTestRunner({ db, keys, probe: probeDeps(relaxed), logger }).runOnce();
     const run = await getTestRun(db, userId, id);
     if (!run.result?.ok) throw new Error('expected ok');
-    expect(Buffer.byteLength(run.result.bodyPreview)).toBe(2048);
+    expect(Buffer.byteLength(run.result.bodyPreview ?? '')).toBe(2048);
     expect(run.result.truncated).toBe(true);
   });
 
