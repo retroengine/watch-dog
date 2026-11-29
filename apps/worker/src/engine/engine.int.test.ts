@@ -11,6 +11,7 @@ import { ensurePartitions } from '../jobs/partitions';
 import { runExclusive } from '../jobs/cron';
 import { applyResult } from './apply-result';
 import { claimDueMonitors } from './claim';
+import { HostRateLimiter } from './host-rate';
 import { HostLimiter, Limiter } from './limiter';
 import { runHttpCheck } from './run-check';
 import { runOnce } from './scheduler';
@@ -36,6 +37,7 @@ function engine(over: Partial<EngineDeps> = {}): EngineDeps {
     probe,
     limiter: new Limiter(20),
     hostLimiter: new HostLimiter(2),
+    hostRate: new HostRateLimiter(1000),
     logger: pino({ level: 'silent' }),
     region: 'test',
     stats: newStats(),
@@ -183,6 +185,23 @@ describe('engine', () => {
     const mid = target.requests().length;
     await runOnce(engine());
     expect(target.requests().slice(mid)).toEqual(['GET /no-head']);
+  });
+
+  it('postpones a check instead of sending it when the host has used up its rate', async () => {
+    const first = await insertMonitor();
+    const second = await insertMonitor();
+    const deps = engine({ hostRate: new HostRateLimiter(1) }); // one request a minute to 127.0.0.1
+    await runOnce(deps);
+    const checked = [...(await checksOf(first.id)), ...(await checksOf(second.id))];
+    expect(checked).toHaveLength(1);
+    expect(deps.stats.deferred).toBe(1);
+    const postponed = await db
+      .selectFrom('monitors')
+      .select(['next_check_at', 'claim_id'])
+      .where('id', '=', checked[0]!.monitor_id === first.id ? second.id : first.id)
+      .executeTakeFirstOrThrow();
+    expect(postponed.claim_id).toBeNull();
+    expect(postponed.next_check_at.getTime()).toBeGreaterThan(Date.now() + 30_000);
   });
 
   it('records a failing check with its reason and message', async () => {

@@ -8,6 +8,7 @@ import { CreateMonitor, type TestRunRequestInput } from '@watchdog/shared';
 import { sql } from 'kysely';
 import pino from 'pino';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
+import { HostRateLimiter } from './host-rate';
 import { createTestRunner } from './test-runner';
 
 let testDb: TestDatabase;
@@ -39,6 +40,16 @@ afterAll(async () => {
   await testDb.drop();
 });
 
+const runner = (probe: ProbeDeps, over: { hostRate?: HostRateLimiter; concurrency?: number } = {}) =>
+  createTestRunner({
+    db,
+    keys,
+    probe,
+    logger,
+    hostRate: over.hostRate ?? new HostRateLimiter(1000),
+    concurrency: over.concurrency,
+  });
+
 async function newUser(): Promise<string> {
   const id = randomUUID();
   await sql`INSERT INTO "user" (id, name, email, "emailVerified") VALUES (${id}, 'W', ${`${id}@test.example`}, true)`.execute(
@@ -65,8 +76,8 @@ describe('test runner', () => {
     });
     expect((await getTestRun(db, userId, id)).status).toBe('queued');
 
-    const runner = createTestRunner({ db, keys, probe: probeDeps(relaxed), logger });
-    expect(await runner.runOnce()).toBe(1);
+    const r = runner(probeDeps(relaxed));
+    expect(await r.runOnce()).toBe(1);
 
     const run = await getTestRun(db, userId, id);
     expect(run.status).toBe('done');
@@ -75,8 +86,14 @@ describe('test runner', () => {
     expect(run.result.statusCode).toBe(200);
     expect(run.result.timings.totalMs).toBeGreaterThan(0);
     expect(run.result.timings.connectMs).toBeGreaterThan(0);
-    expect(JSON.parse(run.result.bodyPreview ?? '{}').headers['x-api-key']).toBe('runner-secret-555');
-    expect(await runner.runOnce()).toBe(0);
+    // The target echoed the header: it was sent, but the stored and returned result shows it masked.
+    expect(JSON.parse(run.result.bodyPreview ?? '{}').headers['x-api-key']).toBe('••••');
+    const raw = await sql<{ row: string }>`SELECT t::text AS row FROM test_runs t WHERE id = ${id}`.execute(db);
+    expect(raw.rows[0]!.row).not.toContain('runner-secret-555');
+    // A finished run no longer keeps even the sealed secret.
+    const row = await db.selectFrom('test_runs').select('input').where('id', '=', id).executeTakeFirstOrThrow();
+    expect(row.input).not.toHaveProperty('secretHeaders');
+    expect(await r.runOnce()).toBe(0);
   });
 
   it('finishes with blocked_target under the production policy when a name resolves to a private address', async () => {
@@ -90,7 +107,7 @@ describe('test runner', () => {
     const resolver: Resolver = { resolve4: async () => ['127.0.0.1'], resolve6: async () => [] };
     const before = target.connectionCount();
 
-    await createTestRunner({ db, keys, probe: probeDeps(SAFE_TARGET_POLICY, resolver), logger }).runOnce();
+    await runner(probeDeps(SAFE_TARGET_POLICY, resolver)).runOnce();
 
     const run = await getTestRun(db, userId, id);
     expect(run.status).toBe('done');
@@ -109,7 +126,7 @@ describe('test runner', () => {
         config: { jsonAssertions: [{ path: 'status', op: 'eq', value: 'ok' }] },
       }),
     });
-    await createTestRunner({ db, keys, probe: probeDeps(relaxed), logger }).runOnce();
+    await runner(probeDeps(relaxed)).runOnce();
     const run = await getTestRun(db, userId, id);
     expect(run.result).toMatchObject({
       ok: false,
@@ -126,7 +143,7 @@ describe('test runner', () => {
   it('caps the body preview at 2 KB', async () => {
     const userId = await newUser();
     const { id } = await queueTestRun({ db, keys, targetPolicy: relaxed }, userId, request(target.url('/big/1')));
-    await createTestRunner({ db, keys, probe: probeDeps(relaxed), logger }).runOnce();
+    await runner(probeDeps(relaxed)).runOnce();
     const run = await getTestRun(db, userId, id);
     if (!run.result?.ok) throw new Error('expected ok');
     expect(Buffer.byteLength(run.result.bodyPreview ?? '')).toBe(2048);
@@ -142,7 +159,7 @@ describe('test runner', () => {
     await sql`INSERT INTO test_runs (id, user_id, kind, input, status, created_at)
               VALUES (${old}, ${userId}, 'monitor', '{}', 'done', now() - interval '25 hours')`.execute(db);
 
-    await createTestRunner({ db, keys, probe: probeDeps(relaxed), logger }).sweep();
+    await runner(probeDeps(relaxed)).sweep();
 
     expect((await getTestRun(db, userId, stuck)).status).toBe('error');
     await expect(getTestRun(db, userId, old)).rejects.toMatchObject({ code: 'NOT_FOUND' });
@@ -150,8 +167,7 @@ describe('test runner', () => {
 
   it('wakes on NOTIFY without waiting for its poll', async () => {
     const userId = await newUser();
-    const runner = createTestRunner({ db, keys, probe: probeDeps(relaxed), logger });
-    const started = runner.start(testDb.url, { pollMs: 60_000, sweepMs: 60_000 });
+    const started = runner(probeDeps(relaxed)).start(testDb.url, { pollMs: 60_000, sweepMs: 60_000 });
     try {
       // Queue only once the listener is connected, so the NOTIFY (not the 60 s poll) is what wakes it.
       await started.ready;
@@ -164,6 +180,60 @@ describe('test runner', () => {
     } finally {
       await started.stop();
     }
+  });
+
+  it('never claims channel test runs, which belong to the notifier', async () => {
+    const userId = await newUser();
+    const id = randomUUID();
+    await sql`INSERT INTO test_runs (id, user_id, kind, input) VALUES (${id}, ${userId}, 'channel', '{}')`.execute(db);
+    await runner(probeDeps(relaxed)).runOnce();
+    expect((await getTestRun(db, userId, id)).status).toBe('queued');
+    await db.deleteFrom('test_runs').where('id', '=', id).execute();
+  });
+
+  it('expires runs that waited more than two minutes in the queue', async () => {
+    const userId = await newUser();
+    const id = randomUUID();
+    await sql`INSERT INTO test_runs (id, user_id, kind, input, created_at)
+              VALUES (${id}, ${userId}, 'monitor', '{}', now() - interval '3 minutes')`.execute(db);
+    await runner(probeDeps(relaxed)).sweep();
+    const run = await getTestRun(db, userId, id);
+    expect(run.status).toBe('error');
+    expect(run.result?.message).toContain('waited too long');
+  });
+
+  it("doesn't let a slow run hold up another user's run", async () => {
+    const slowUser = await newUser();
+    const fastUser = await newUser();
+    const r = runner(probeDeps(relaxed), { concurrency: 2 });
+    const started = r.start(testDb.url, { pollMs: 60_000, sweepMs: 60_000 });
+    try {
+      await started.ready;
+      const slow = await queueTestRun(
+        { db, keys, targetPolicy: relaxed },
+        slowUser,
+        request(target.url('/hang'), { timeoutMs: 5000 }),
+      );
+      const fast = await queueTestRun({ db, keys, targetPolicy: relaxed }, fastUser, request(target.url('/ok')));
+      const deadline = performance.now() + 3000;
+      while ((await getTestRun(db, fastUser, fast.id)).status !== 'done') {
+        if (performance.now() > deadline) throw new Error('fast run was held up');
+        await new Promise((res) => setTimeout(res, 20));
+      }
+      expect((await getTestRun(db, slowUser, slow.id)).status).toBe('running');
+    } finally {
+      await started.stop();
+    }
+  });
+
+  it('ends a run with a clear message when the host has used up its rate', async () => {
+    const userId = await newUser();
+    const hostRate = new HostRateLimiter(1);
+    const a = await queueTestRun({ db, keys, targetPolicy: relaxed }, userId, request(target.url('/ok')));
+    const b = await queueTestRun({ db, keys, targetPolicy: relaxed }, userId, request(target.url('/ok')));
+    await runner(probeDeps(relaxed), { hostRate }).runOnce();
+    const statuses = [(await getTestRun(db, userId, a.id)).status, (await getTestRun(db, userId, b.id)).status].sort();
+    expect(statuses).toEqual(['done', 'error']);
   });
 
   it('marks a run whose secrets cannot be opened as error and keeps going', async () => {
@@ -180,7 +250,7 @@ describe('test runner', () => {
     });
     const good = await queueTestRun({ db, keys, targetPolicy: relaxed }, userId, request(target.url('/ok')));
 
-    await createTestRunner({ db, keys, probe: probeDeps(relaxed), logger }).runOnce();
+    await runner(probeDeps(relaxed)).runOnce();
 
     expect((await getTestRun(db, userId, bad.id)).status).toBe('error');
     expect((await getTestRun(db, userId, good.id)).status).toBe('done');
