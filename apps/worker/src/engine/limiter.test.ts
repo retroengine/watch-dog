@@ -40,7 +40,37 @@ describe('Limiter', () => {
   });
 });
 
+describe('Limiter.whenSlotFreed', () => {
+  it('resolves when a running task finishes', async () => {
+    const limiter = new Limiter(1);
+    const g = gate();
+    const running = limiter.run(() => g.promise);
+    let freed = false;
+    const waiting = limiter.whenSlotFreed().then(() => {
+      freed = true;
+    });
+    await Promise.resolve();
+    expect(freed).toBe(false);
+    g.open();
+    await running;
+    await waiting;
+    expect(freed).toBe(true);
+  });
+});
+
 describe('HostLimiter', () => {
+  it('tryRun refuses at once when the host is full, instead of queuing', async () => {
+    const hosts = new HostLimiter(1);
+    const g = gate();
+    const first = hosts.tryRun('a.example', () => g.promise);
+    expect(first).toBeDefined();
+    expect(hosts.tryRun('a.example', async () => 'queued?')).toBeUndefined();
+    expect(await hosts.tryRun('b.example', async () => 'other host')).toBe('other host');
+    g.open();
+    await first;
+    expect(await hosts.tryRun('a.example', async () => 'free again')).toBe('free again');
+  });
+
   it('limits each host separately and forgets idle hosts', async () => {
     const hosts = new HostLimiter(1);
     const a = gate();

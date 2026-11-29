@@ -3,9 +3,19 @@ export class Limiter {
   readonly max: number;
   #active = 0;
   #waiting: Array<() => void> = [];
+  #freed: Array<() => void> = [];
 
   constructor(max: number) {
     this.max = max;
+  }
+
+  get full(): boolean {
+    return this.#active >= this.max;
+  }
+
+  /** Resolves the next time a slot is freed. The scheduler awaits this instead of spinning. */
+  whenSlotFreed(): Promise<void> {
+    return new Promise((resolve) => this.#freed.push(resolve));
   }
 
   get available(): number {
@@ -17,13 +27,19 @@ export class Limiter {
   }
 
   async run<T>(task: () => Promise<T>): Promise<T> {
-    if (this.#active >= this.max) await new Promise<void>((resolve) => this.#waiting.push(resolve));
-    this.#active++;
+    if (this.#active >= this.max) {
+      // The finishing task hands its slot straight to us, so `active` never dips in between.
+      await new Promise<void>((resolve) => this.#waiting.push(resolve));
+    } else {
+      this.#active++;
+    }
     try {
       return await task();
     } finally {
-      this.#active--;
-      this.#waiting.shift()?.();
+      const next = this.#waiting.shift();
+      if (next) next();
+      else this.#active--;
+      for (const notify of this.#freed.splice(0)) notify();
     }
   }
 }
@@ -42,6 +58,15 @@ export class HostLimiter {
 
   get size(): number {
     return this.#limiters.size;
+  }
+
+  /**
+   * Runs the task only if the host has a free slot right now; otherwise returns `undefined` at once.
+   * The engine uses this so a check never holds a global slot while queuing for a busy host.
+   */
+  tryRun<T>(host: string, task: () => Promise<T>): Promise<T> | undefined {
+    if (this.#limiters.get(host)?.full) return undefined;
+    return this.run(host, task);
   }
 
   async run<T>(host: string, task: () => Promise<T>): Promise<T> {

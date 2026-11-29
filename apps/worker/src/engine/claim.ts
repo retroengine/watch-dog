@@ -17,7 +17,7 @@ export async function claimDueMonitors(db: Db, limit: number, leaseSeconds = 120
       WHERE next_check_at <= now()
         AND NOT is_paused
         AND suspended_reason IS NULL
-        AND type IN ('http', 'tcp')
+        AND type = 'http' -- TCP and heartbeat checks arrive in M13
       ORDER BY next_check_at
       LIMIT ${limit}
       FOR UPDATE SKIP LOCKED

@@ -20,6 +20,11 @@ export async function checkAndRecord(deps: EngineDeps, monitor: ClaimedMonitor):
       return;
     }
     const outcome = await runHttpCheck(deps, monitor);
+    if ('hostBusy' in outcome) {
+      // Two requests already in flight to this host: try again in a few seconds, without a request.
+      await deferClaim(deps, monitor, 5000 + (deps.random ?? Math.random)() * 5000);
+      return;
+    }
     if (await applyResult(deps, monitor, outcome)) deps.stats.checks++;
   } catch (err) {
     deps.logger.error({ err, monitorId: monitor.id }, 'check pipeline failed');
@@ -50,15 +55,19 @@ export async function runScheduler(deps: EngineDeps, signal: AbortSignal): Promi
   const inFlight = new Set<Promise<void>>();
   while (!signal.aborted) {
     const free = Math.min(deps.limiter.available, MAX_CLAIM);
-    let claimed: ClaimedMonitor[] = [];
-    if (free > 0) {
-      try {
-        claimed = await claimDueMonitors(deps.db, free, deps.leaseSeconds);
-      } catch (err) {
-        deps.logger.error({ err }, 'claim failed; backing off');
-        await sleepUnlessAborted(5000, signal);
-        continue;
-      }
+    if (free <= 0) {
+      // Every slot is busy: wait for one to free up (or a second). Without an await here the loop
+      // would spin forever, blocking the event loop so no check could ever finish.
+      await Promise.race([deps.limiter.whenSlotFreed(), sleepUnlessAborted(1000, signal)]);
+      continue;
+    }
+    let claimed: ClaimedMonitor[];
+    try {
+      claimed = await claimDueMonitors(deps.db, free, deps.leaseSeconds);
+    } catch (err) {
+      deps.logger.error({ err }, 'claim failed; backing off');
+      await sleepUnlessAborted(5000, signal);
+      continue;
     }
     for (const monitor of claimed) {
       const task = deps.limiter.run(() => checkAndRecord(deps, monitor));
@@ -67,5 +76,8 @@ export async function runScheduler(deps: EngineDeps, signal: AbortSignal): Promi
     }
     if (claimed.length < free) await sleepUnlessAborted(1000, signal); // nothing else is due yet
   }
-  await Promise.race([Promise.allSettled([...inFlight]), sleep(35_000)]);
+  // Graceful shutdown: let running checks finish, up to 35 s, then return at once.
+  const grace = new AbortController();
+  await Promise.race([Promise.allSettled([...inFlight]), sleepUnlessAborted(35_000, grace.signal)]);
+  grace.abort();
 }
