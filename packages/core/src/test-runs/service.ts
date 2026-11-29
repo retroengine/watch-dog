@@ -10,6 +10,7 @@ import {
 import { sql } from 'kysely';
 import { sealHeader, type KeyRing, type StoredSecretHeaders } from '../crypto';
 import { isUuid } from '../monitors/types';
+import { ensureProfile } from '../accounts/profiles';
 import { assertTargetAllowed, type TargetPolicy } from '../targets';
 
 /** What a queued test run stores: the monitor definition with its secret values sealed per header. */
@@ -33,25 +34,30 @@ export async function queueTestRun(
   input: TestRunRequestInput,
 ): Promise<{ id: string; status: 'queued' }> {
   assertTargetAllowed(input.monitor.url, deps.targetPolicy);
-  const { count } = await deps.db
-    .selectFrom('test_runs')
-    .select((eb) => eb.fn.countAll<number>().as('count'))
-    .where('user_id', '=', userId)
-    .where('status', 'in', ['queued', 'running'])
-    .executeTakeFirstOrThrow();
-  if (count >= MAX_ACTIVE_TEST_RUNS) {
-    throw new AppError('RATE_LIMITED', `Wait for your other ${count} tests to finish first.`);
-  }
   const id = randomUUID();
   const { secretHeaders, ...monitor } = input.monitor;
   const sealed: StoredSecretHeaders = {};
   for (const h of secretHeaders) sealed[h.name] = sealHeader(deps.keys, `test_run:${id}`, h.name, h.value);
   const stored: StoredTestRunInput = { monitor, secretHeaders: sealed };
 
-  await deps.db
-    .insertInto('test_runs')
-    .values({ id, user_id: userId, kind: input.kind, input: JSON.stringify(stored) })
-    .execute();
+  // Count-then-insert is safe only under the profile row lock (section 16.5): parallel requests queue.
+  await ensureProfile(deps.db, userId);
+  await deps.db.transaction().execute(async (trx) => {
+    await trx.selectFrom('profiles').select('user_id').where('user_id', '=', userId).forUpdate().execute();
+    const { count } = await trx
+      .selectFrom('test_runs')
+      .select((eb) => eb.fn.countAll<number>().as('count'))
+      .where('user_id', '=', userId)
+      .where('status', 'in', ['queued', 'running'])
+      .executeTakeFirstOrThrow();
+    if (count >= MAX_ACTIVE_TEST_RUNS) {
+      throw new AppError('RATE_LIMITED', `Wait for your other ${count} tests to finish first.`);
+    }
+    await trx
+      .insertInto('test_runs')
+      .values({ id, user_id: userId, kind: input.kind, input: JSON.stringify(stored) })
+      .execute();
+  });
   // Wakes the worker at once; it also polls, because a notification can be missed.
   await sql`SELECT pg_notify(${TEST_RUNS_CHANNEL}, ${id})`.execute(deps.db);
   return { id, status: 'queued' };

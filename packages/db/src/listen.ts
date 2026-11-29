@@ -32,15 +32,17 @@ export function listen(
   async function connect(attempt: number): Promise<void> {
     if (stopped) return;
     // keepAlive notices a half-open connection, which would otherwise hang silently.
-    const c = new pg.Client({ connectionString: url, keepAlive: true });
+    const c = new pg.Client({ connectionString: url, keepAlive: true, keepAliveInitialDelayMillis: 10_000 });
     client = c;
     c.on('notification', (msg) => onMessage(msg.channel, msg.payload ?? ''));
+    // Events from an older, replaced client must never tear down the current one.
     c.on('error', (err) => {
+      if (client !== c) return;
       logger.warn({ err }, 'listen connection error');
       void reconnect(attempt + 1);
     });
     c.on('end', () => {
-      if (!stopped) void reconnect(attempt + 1);
+      if (client === c && !stopped) void reconnect(attempt + 1);
     });
     try {
       await c.connect();

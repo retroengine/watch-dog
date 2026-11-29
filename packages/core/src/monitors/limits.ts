@@ -14,7 +14,8 @@ export async function assertTargetRate(
   intervalSeconds: number,
   excludeMonitorId: string | null,
 ): Promise<void> {
-  await sql`SELECT pg_advisory_xact_lock(hashtext(${`target:${host}`}))`.execute(trx);
+  // Namespace 2 is per-host caps; scheduled jobs use namespace 1.
+  await sql`SELECT pg_advisory_xact_lock(2, hashtext(${host}))`.execute(trx);
   const { rows } = await sql<{ per_minute: number }>`
     SELECT COALESCE(SUM(60.0 / interval_seconds), 0)::float8 AS per_minute
     FROM monitors
