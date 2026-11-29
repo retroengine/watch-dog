@@ -4,13 +4,20 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx watch --env-file-if-exists=../../.env src/main.ts",
+    "dev": "tsx watch --env-file-if-exists=../../.env src/main.ts | pino-pretty",
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
     "@watchdog/core": "workspace:*",
     "@watchdog/db": "workspace:*",
     "@watchdog/probe": "workspace:*",
-    "@watchdog/shared": "workspace:*"
+    "@watchdog/shared": "workspace:*",
+    "kysely": "^0.29.9",
+    "pino": "^10.4.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@watchdog/mock-target": "workspace:*",
+    "pino-pretty": "^13.2.0"
   }
 }
