@@ -18,6 +18,20 @@ describe('redactSecrets', () => {
     }
   });
 
+  it('masks a secret echoed JSON-escaped, with escaped slashes, or as base64url', () => {
+    const tricky = 'k3y/with+slash="quote"';
+    const echoes = [
+      JSON.stringify({ v: tricky }),
+      JSON.stringify({ v: tricky }).replaceAll('/', '\\/'),
+      Buffer.from(tricky).toString('base64url'),
+    ];
+    for (const text of echoes) {
+      const out = redactSecrets(text, [tricky]);
+      expect(out).toContain('••••');
+      expect(out).not.toContain('with+slash');
+    }
+  });
+
   it('leaves text alone when no secret appears, and skips very short values', () => {
     expect(redactSecrets('all good', [secret])).toBe('all good');
     expect(redactSecrets('a1b', ['a1'])).toBe('a1b');

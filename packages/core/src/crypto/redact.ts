@@ -10,14 +10,19 @@ function forms(secret: string): string[] {
   const add = (v: string) => {
     if (v.length >= 4) out.add(v);
   };
-  add(secret);
-  add(encodeURIComponent(secret));
-  add(Buffer.from(secret, 'utf8').toString('base64'));
+  const variants = (v: string) => {
+    add(v);
+    add(encodeURIComponent(v));
+    add(Buffer.from(v, 'utf8').toString('base64'));
+    add(Buffer.from(v, 'utf8').toString('base64url'));
+    // As it appears inside a JSON string, including PHP's escaped slashes.
+    const json = JSON.stringify(v).slice(1, -1);
+    add(json);
+    add(json.replaceAll('/', '\\/'));
+  };
+  variants(secret);
   const token = secret.split(' ').at(-1);
-  if (token && token !== secret && token.length >= 8) {
-    add(token);
-    add(encodeURIComponent(token));
-  }
+  if (token && token !== secret && token.length >= 8) variants(token);
   // Longest first, so "Bearer abc…" is masked whole before its token part is looked for.
   return [...out].sort((a, b) => b.length - a.length);
 }

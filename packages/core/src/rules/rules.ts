@@ -91,7 +91,16 @@ function deepEqual(a: unknown, b: unknown): boolean {
   );
 }
 
-const show = (v: unknown) => (v === undefined ? 'missing' : JSON.stringify(v));
+/** A value for a message: at most 200 characters, and never a throw (deeply nested values can't stringify). */
+function show(v: unknown): string {
+  if (v === undefined) return 'missing';
+  try {
+    const s = JSON.stringify(v);
+    return s.length > 200 ? `${s.slice(0, 197)}...` : s;
+  } catch {
+    return '[a value too large to show]';
+  }
+}
 
 export type JsonAssertion = HttpConfig['jsonAssertions'][number];
 
