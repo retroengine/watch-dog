@@ -12,6 +12,7 @@
     "@watchdog/db": "workspace:*",
     "@watchdog/probe": "workspace:*",
     "@watchdog/shared": "workspace:*",
+    "croner": "^11.0.1",
     "kysely": "^0.29.9",
     "pino": "^10.4.0",
     "zod": "^4.6.7"

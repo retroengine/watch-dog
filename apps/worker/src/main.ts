@@ -2,8 +2,13 @@ import { assertKeyRingAllowedIn, hostOf, parseKeyRing } from '@watchdog/core';
 import { createDb } from '@watchdog/db';
 import { createProbeDeps } from '@watchdog/probe';
 import pino from 'pino';
+import { HostLimiter, Limiter } from './engine/limiter';
+import { runScheduler } from './engine/scheduler';
 import { createTestRunner } from './engine/test-runner';
+import { newStats } from './engine/types';
 import { loadEnv } from './env';
+import { schedule } from './jobs/cron';
+import { ensurePartitions } from './jobs/partitions';
 
 const env = loadEnv(process.env);
 const logger = pino({ level: env.LOG_LEVEL });
@@ -26,9 +31,35 @@ logger.info({ roles: env.WORKER_ROLES }, 'worker starting');
 const running: { stop: () => Promise<void> }[] = [];
 if (env.WORKER_ROLES.includes('engine')) {
   running.push(createTestRunner({ db, keys, probe, logger }).start(env.DATABASE_URL));
-  // The scheduler and check loop arrive in M5.
+  const abort = new AbortController();
+  const engine = runScheduler(
+    {
+      db,
+      keys,
+      probe,
+      limiter: new Limiter(env.ENGINE_CONCURRENCY),
+      hostLimiter: new HostLimiter(2),
+      logger,
+      region: env.ENGINE_REGION,
+      stats: newStats(),
+    },
+    abort.signal,
+  );
+  running.push({
+    stop: async () => {
+      abort.abort();
+      await engine;
+    },
+  });
 }
-// The notifier role arrives in M7, the jobs role in M8.
+if (env.WORKER_ROLES.includes('jobs')) {
+  // Hourly and at startup: keep today plus seven days of check partitions ready.
+  const partitions = schedule('0 * * * *', 'partitions', { db, logger }, (trx) => ensurePartitions(trx), {
+    runNow: true,
+  });
+  running.push({ stop: async () => partitions.stop() });
+}
+// The notifier role arrives in M7.
 
 let stopping = false;
 function stop(signal: string) {
