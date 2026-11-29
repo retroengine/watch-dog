@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loadEnv } from './env';
+import { DEV_ONLY_AUTH_SECRET, loadEnv } from './env';
 
 const valid = {
   APP_URL: 'http://localhost:5173',
@@ -21,6 +21,18 @@ describe('loadEnv', () => {
 
   it('refuses a short BETTER_AUTH_SECRET and says how to make one', () => {
     expect(() => loadEnv({ ...valid, BETTER_AUTH_SECRET: 'short' })).toThrow(/openssl rand/);
+  });
+
+  it('accepts the .env.example placeholder secret in development', () => {
+    expect(
+      loadEnv({ ...valid, NODE_ENV: 'development', BETTER_AUTH_SECRET: DEV_ONLY_AUTH_SECRET }).BETTER_AUTH_SECRET,
+    ).toBe(DEV_ONLY_AUTH_SECRET);
+  });
+
+  it('refuses the .env.example placeholder secret in production', () => {
+    expect(() => loadEnv({ ...valid, NODE_ENV: 'production', BETTER_AUTH_SECRET: DEV_ONLY_AUTH_SECRET })).toThrow(
+      /BETTER_AUTH_SECRET: The development placeholder is not allowed in production/,
+    );
   });
 
   it('treats empty optional OAuth variables as unset', () => {

@@ -28,8 +28,7 @@ PostgreSQL 17 is the source of truth, the check queue and the alert outbox
 Prerequisites: Node.js 24, pnpm (via `corepack enable`), Docker with Compose, Git.
 
 ```bash
-cp .env.example .env          # safe development defaults, then set BETTER_AUTH_SECRET:
-openssl rand -base64 32       # paste the output after BETTER_AUTH_SECRET= in .env
+cp .env.example .env          # safe development defaults (its auth secret is refused in production)
 docker compose up -d          # PostgreSQL :5432 and Mailpit (inbox at http://localhost:8025)
 docker compose ps             # both should be "healthy"
 pnpm install
