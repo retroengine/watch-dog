@@ -39,6 +39,15 @@ Three things the plan didn't spell out:
 - Time zones are validated with `Intl.DateTimeFormat`, not `Intl.supportedValuesOf`, which on Node 24
   omits `UTC` and `Asia/Kolkata`.
 
+Hardening after the M3 security review:
+
+- Better Auth skips its own Origin and CSRF checks whenever `NODE_ENV=test` or a `TEST` variable is set,
+  so they are pinned on (`disableOriginCheck: false`, `disableCSRFCheck: false`).
+- `/api/auth/*` bodies are capped at 16 KB before Better Auth reads them; names set through Better Auth
+  pass the same `UserName` rule as `PATCH /me`, and sign-up images are dropped.
+- A password reset revokes every session; OAuth tokens are encrypted at rest; `Referer` is redacted.
+- In production `APP_URL` and `BETTER_AUTH_URL` must be `https` with one origin, and cookies are `Secure`.
+
 ## Evidence
 
 - `auth.int.test.ts`: verification email sent and unverified sign-in refused; session cookie `HttpOnly`
@@ -49,6 +58,10 @@ Three things the plan didn't spell out:
   rejected on its next request, 403 for non-admins.
 - `logger.int.test.ts`: a full sign-up, verify, sign-in and reset flow leaves no password, token or
   session cookie in the logs.
+- `auth-hardening.int.test.ts`: cross-site sign-out and update-user get 403 and the session survives
+  (these tests fail if the checks are switched off); a 1 MB sign-up gets 413; bad names are refused on
+  sign-up and update-user; a reset ends existing sessions; an unverified session gets 401; the per-user
+  limit answers 429 with `Retry-After` while another user still gets 200; a token in `Referer` is redacted.
 
 ## Consequences
 
@@ -57,3 +70,12 @@ Three things the plan didn't spell out:
   committed by hand on upgrades. Raw queries on its camelCase tables stay in `core/accounts/auth-users.ts`.
 - Watch: the API port must never be reachable except through Caddy, or `X-Forwarded-For` becomes
   spoofable (M12). The in-memory per-user limiter only works for one API instance (section 20).
+- Deferred from the review, with where they land:
+  - **M11** (admin): disabling an account must delete its sessions in the same transaction (§16.8).
+  - **M12** (deploy): publish no API port; set `trust proxy` to Caddy's address instead of a hop count;
+    require `smtps://` or `requireTLS` for SMTP; refuse to start with a `TEST` variable in production.
+  - **Later**: a per-email sign-in lockout (per-IP alone allows many guesses per day); a fresh session or
+    password re-entry for `DELETE /me`; hashing the email kept in deletion audit rows; a few milliseconds of
+    sign-up timing difference from the audit insert.
+  - **Accepted**: auto sign-in after verification allows login CSRF via a verification link; the
+    convenience is worth it while accounts hold no shared data.
