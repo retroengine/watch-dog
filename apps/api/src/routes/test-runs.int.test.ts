@@ -59,6 +59,16 @@ describe('test runs, API side', () => {
     expect(res.body.error.code).toBe('RATE_LIMITED');
   });
 
+  it('holds the active-runs cap under 10 parallel requests', async () => {
+    const { agent, userId } = await createSignedInAgent(t);
+    const results = await Promise.all(
+      Array.from({ length: 10 }, () => agent.post('/api/v1/test-runs').set('origin', APP_URL).send(run())),
+    );
+    expect(results.filter((r) => r.status === 202)).toHaveLength(3);
+    const active = await t.db.selectFrom('test_runs').select('id').where('user_id', '=', userId).execute();
+    expect(active).toHaveLength(3);
+  });
+
   it('answers the 11th run in a minute with RATE_LIMITED, even when earlier runs have finished', async () => {
     const { agent, userId } = await createSignedInAgent(t);
     for (let i = 0; i < 10; i++) {

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { parseKeyRing, resetMonitorState } from '@watchdog/core';
+import { parseKeyRing, resetMonitorState, sealHeader } from '@watchdog/core';
 import { createDb, type Db } from '@watchdog/db';
 import { createTestDatabase, type TestDatabase } from '@watchdog/db/testing';
 import { startMockTarget, type MockTarget } from '@watchdog/mock-target';
@@ -14,7 +14,7 @@ import { claimDueMonitors } from './claim';
 import { HostRateLimiter } from './host-rate';
 import { HostLimiter, Limiter } from './limiter';
 import { runHttpCheck } from './run-check';
-import { runOnce } from './scheduler';
+import { runOnce, runScheduler } from './scheduler';
 import { newStats, type EngineDeps } from './types';
 
 let testDb: TestDatabase;
@@ -87,6 +87,13 @@ async function insertMonitor(over: Record<string, unknown> = {}): Promise<{ id: 
   return { id, dueAt };
 }
 
+/** runHttpCheck for tests where the host is never busy. */
+async function check(deps: EngineDeps, m: Parameters<typeof runHttpCheck>[1]) {
+  const outcome = await runHttpCheck(deps, m);
+  if ('hostBusy' in outcome) throw new Error('host unexpectedly busy');
+  return outcome;
+}
+
 const checksOf = (id: string) => db.selectFrom('checks').selectAll().where('monitor_id', '=', id).execute();
 
 describe('engine', () => {
@@ -138,7 +145,7 @@ describe('engine', () => {
     }
     expect(second[0]!.claim_id).not.toBe(first!.claim_id);
 
-    const outcome = await runHttpCheck(deps, first!);
+    const outcome = await check(deps, first!);
     expect(await applyResult(deps, first!, outcome)).toBe(false);
     expect(deps.stats.staleResults).toBe(1);
     expect(await checksOf(id)).toEqual([]);
@@ -148,7 +155,7 @@ describe('engine', () => {
     const { id } = await insertMonitor();
     const deps = engine();
     const [claimed] = await claimDueMonitors(db, 10);
-    const outcome = await runHttpCheck(deps, claimed!);
+    const outcome = await check(deps, claimed!);
     await resetMonitorState(db, id); // what PATCH does for a change to URL, rules, interval or timeout
     expect(await applyResult(deps, claimed!, outcome)).toBe(false);
     expect(await checksOf(id)).toEqual([]);
@@ -161,11 +168,66 @@ describe('engine', () => {
     expect((await claimDueMonitors(db, 10)).map((m) => m.id)).toEqual([active.id]);
   });
 
-  it('never has more than two requests in flight to one host', async () => {
+  it('never has more than two requests in flight to one host, and postpones the rest instead of queuing', async () => {
     for (let i = 0; i < 5; i++) await insertMonitor({ url: target.url('/slow/1000'), timeout_ms: 10_000 });
     target.resetPeakInFlight();
-    expect(await runOnce(engine())).toBe(5);
+    const deps = engine();
+    expect(await runOnce(deps)).toBe(5);
     expect(target.peakInFlight()).toBe(2);
+    expect(deps.stats.checks).toBe(2);
+    expect(deps.stats.deferred).toBe(3);
+  });
+
+  it('keeps the event loop free when every slot is busy, and stops promptly', async () => {
+    for (let i = 0; i < 3; i++) await insertMonitor({ url: target.url('/slow/1000'), target_host: `busy${i}.local` });
+    const deps = engine({ limiter: new Limiter(1) });
+    const abort = new AbortController();
+    const loop = runScheduler(deps, abort.signal);
+    // If the loop spun without awaiting, this timer could never fire.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const started = performance.now();
+    abort.abort();
+    await loop;
+    expect(performance.now() - started).toBeLessThan(3000);
+    expect(deps.stats.checks).toBeGreaterThanOrEqual(1);
+  });
+
+  it('masks a secret header the target echoes into a failure message', async () => {
+    const deps = engine();
+    const id = randomUUID();
+    const secret = 'Bearer scheduled-secret-777';
+    const secrets = { Authorization: sealHeader(deps.keys, `monitor:${id}`, 'Authorization', secret) };
+    await db
+      .insertInto('monitors')
+      .values({
+        id,
+        user_id: userId,
+        name: 'echo',
+        type: 'http',
+        url: target.url('/headers'),
+        target_host: '127.0.0.1',
+        config: JSON.stringify({ jsonAssertions: [{ path: 'headers.authorization', op: 'eq', value: 'nope' }] }),
+        secrets_encrypted: JSON.stringify(secrets),
+        interval_seconds: 300,
+        next_check_at: new Date(Date.now() - 1000),
+      })
+      .execute();
+    await runOnce(deps);
+    const [row] = await checksOf(id);
+    expect(row).toMatchObject({ ok: false, failure_reason: 'json' });
+    expect(row!.error_message).toContain('••••');
+    expect(row!.error_message).not.toContain('scheduled-secret-777');
+  });
+
+  it('records a failed check, never a crash, for a deeply nested JSON body', async () => {
+    const { id } = await insertMonitor({
+      url: target.url('/deep-json?depth=200000'),
+      config: JSON.stringify({ jsonAssertions: [{ path: '[0]', op: 'eq', value: 1 }] }),
+    });
+    await runOnce(engine());
+    const [row] = await checksOf(id);
+    expect(row).toMatchObject({ ok: false });
+    expect(['json', 'unknown']).toContain(row!.failure_reason);
   });
 
   it('falls back from HEAD to GET on 405 and remembers it', async () => {

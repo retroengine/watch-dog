@@ -228,10 +228,47 @@ describe('test runner', () => {
 
   it('ends a run with a clear message when the host has used up its rate', async () => {
     const userId = await newUser();
-    const hostRate = new HostRateLimiter(1);
+    const hostRate = new HostRateLimiter(1, { burst: 1 });
     const a = await queueTestRun({ db, keys, targetPolicy: relaxed }, userId, request(target.url('/ok')));
     const b = await queueTestRun({ db, keys, targetPolicy: relaxed }, userId, request(target.url('/ok')));
     await runner(probeDeps(relaxed), { hostRate }).runOnce();
+    const statuses = [(await getTestRun(db, userId, a.id)).status, (await getTestRun(db, userId, b.id)).status].sort();
+    expect(statuses).toEqual(['done', 'error']);
+  });
+
+  it('masks a secret that crosses the 2 KB preview cut', async () => {
+    const userId = await newUser();
+    const secret = 'edge-secret-0123456789abcdef';
+    const { id } = await queueTestRun({ db, keys, targetPolicy: relaxed }, userId, {
+      kind: 'monitor',
+      monitor: CreateMonitor.parse({
+        name: 't',
+        type: 'http',
+        url: target.url('/echo-header?name=x-api-key&pad=2030'),
+        secretHeaders: [{ name: 'X-Api-Key', value: secret }],
+      }),
+    });
+    await runner(probeDeps(relaxed)).runOnce();
+    const run = await getTestRun(db, userId, id);
+    expect(run.result?.bodyPreview).not.toContain(secret.slice(0, 12));
+    expect(run.result?.bodyPreview?.endsWith('•') || run.result?.bodyPreview?.includes('••••')).toBe(true);
+  });
+
+  it('uses the same rate bucket for "site.test." as for "site.test"', async () => {
+    const userId = await newUser();
+    const resolver: Resolver = { resolve4: async () => ['127.0.0.1'], resolve6: async () => [] };
+    const hostRate = new HostRateLimiter(1, { burst: 1 });
+    const a = await queueTestRun(
+      { db, keys, targetPolicy: relaxed },
+      userId,
+      request(`http://site.test:${target.httpPort}/ok`),
+    );
+    const b = await queueTestRun(
+      { db, keys, targetPolicy: relaxed },
+      userId,
+      request(`http://site.test.:${target.httpPort}/ok`),
+    );
+    await runner(probeDeps(relaxed, resolver), { hostRate }).runOnce();
     const statuses = [(await getTestRun(db, userId, a.id)).status, (await getTestRun(db, userId, b.id)).status].sort();
     expect(statuses).toEqual(['done', 'error']);
   });

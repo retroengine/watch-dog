@@ -119,6 +119,19 @@ export function createMockApp(state: MockState) {
     res.end(gzipBomb());
   });
 
+  // Deeply nested JSON: [[[...]]], to test that rules never crash on pathological bodies.
+  app.get('/deep-json', (req, res) => {
+    const depth = Math.min(Number(req.query.depth) || 100_000, 500_000);
+    res.type('application/json').send('['.repeat(depth) + ']'.repeat(depth));
+  });
+
+  // Echoes one request header's value after `pad` bytes of padding (tests redaction at the preview cut).
+  app.get('/echo-header', (req, res) => {
+    const name = String(req.query.name ?? '').toLowerCase();
+    const pad = Math.min(Number(req.query.pad) || 0, 100_000);
+    res.type('text/plain').send('x'.repeat(pad) + String(req.headers[name] ?? ''));
+  });
+
   app.get('/keyword', (req, res) => {
     const text = typeof req.query.text === 'string' ? req.query.text : 'hello';
     const charset = req.query.charset === 'windows-1252' ? 'windows-1252' : 'utf-8';
