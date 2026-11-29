@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "tsx watch --env-file-if-exists=../../.env src/main.ts | pino-pretty",
     "typecheck": "tsc --noEmit -p .",
-    "auth:schema": "tsx --env-file-if-exists=../../.env scripts/print-auth-schema.ts"
+    "auth:schema": "tsx --env-file-if-exists=../../.env scripts/print-auth-schema.ts",
+    "make-admin": "tsx --env-file-if-exists=../../.env scripts/make-admin.ts"
   },
   "dependencies": {
     "@watchdog/core": "workspace:*",
