@@ -1,3 +1,4 @@
+import type { KeyRing, TargetPolicy } from '@watchdog/core';
 import type { Db } from '@watchdog/db';
 import { toNodeHandler } from 'better-auth/node';
 import express, { type Express } from 'express';
@@ -15,12 +16,16 @@ import { requestId } from './middleware/request-id';
 import { requireUser } from './middleware/require-user';
 import { healthRouter } from './routes/health';
 import { meRouter } from './routes/me';
+import { monitorsRouter } from './routes/monitors';
+import { testRunsRouter } from './routes/test-runs';
 
 export type AppDeps = {
   db: Db;
   env: Env;
   logger: Logger;
   auth: Auth;
+  keys: KeyRing;
+  targetPolicy: TargetPolicy;
   /** Per-user requests per minute on /api/v1 (default 300); tests lower it. */
   rateLimitPerMinute?: number;
 };
@@ -56,6 +61,8 @@ export function createApp(deps: AppDeps): Express {
     requireUser(deps),
     userRateLimit({ perMinute: deps.rateLimitPerMinute ?? 300 }),
     meRouter(deps),
+    monitorsRouter(deps),
+    testRunsRouter(deps),
   );
 
   app.use(notFound);

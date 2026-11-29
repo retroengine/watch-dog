@@ -19,6 +19,10 @@ const EnvSchema = z
     GOOGLE_CLIENT_SECRET: optional,
     GITHUB_CLIENT_ID: optional,
     GITHUB_CLIENT_SECRET: optional,
+    ENCRYPTION_KEYS: z.string().min(1),
+    ENCRYPTION_KEY_CURRENT: z.string().min(1),
+    // Development and tests only: lets monitors target private addresses and any port (the mock target).
+    ALLOW_PRIVATE_TARGETS: z.stringbool().default(false),
     SMTP_URL: z.url(),
     EMAIL_FROM_ACCOUNT: z.string().min(3),
   })
@@ -36,6 +40,9 @@ const EnvSchema = z
       if (new URL(e[key]).protocol !== 'https:') {
         ctx.addIssue({ code: 'custom', path: [key], message: 'Must be https:// in production' });
       }
+    }
+    if (e.ALLOW_PRIVATE_TARGETS) {
+      ctx.addIssue({ code: 'custom', path: ['ALLOW_PRIVATE_TARGETS'], message: 'Must never be true in production' });
     }
     if (new URL(e.APP_URL).origin !== new URL(e.BETTER_AUTH_URL).origin) {
       ctx.addIssue({ code: 'custom', path: ['BETTER_AUTH_URL'], message: 'Must have the same origin as APP_URL' });

@@ -5,6 +5,8 @@ const valid = {
   APP_URL: 'http://localhost:5173',
   DATABASE_URL: 'postgres://u:p@localhost:5432/db',
   BETTER_AUTH_SECRET: 'x'.repeat(32),
+  ENCRYPTION_KEYS: `v1:${Buffer.alloc(32).toString('base64')}`,
+  ENCRYPTION_KEY_CURRENT: 'v1',
   BETTER_AUTH_URL: 'http://localhost:5173',
   SMTP_URL: 'smtp://localhost:1025',
   EMAIL_FROM_ACCOUNT: 'Watchdog <account@test.example>',
@@ -59,6 +61,17 @@ describe('loadEnv', () => {
       BETTER_AUTH_URL: 'https://watchdog.example',
     };
     expect(loadEnv(prod).NODE_ENV).toBe('production');
+  });
+
+  it('refuses ALLOW_PRIVATE_TARGETS=true in production', () => {
+    const prod = {
+      ...valid,
+      NODE_ENV: 'production',
+      APP_URL: 'https://watchdog.example',
+      BETTER_AUTH_URL: 'https://watchdog.example',
+      ALLOW_PRIVATE_TARGETS: 'true',
+    };
+    expect(() => loadEnv(prod)).toThrow(/ALLOW_PRIVATE_TARGETS: Must never be true in production/);
   });
 
   it('treats empty optional OAuth variables as unset', () => {

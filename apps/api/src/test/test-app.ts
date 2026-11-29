@@ -7,13 +7,20 @@ import { inject } from 'vitest';
 import { createApp } from '../app';
 import { createAuth, type Auth } from '../auth';
 import { loadEnv } from '../env';
+import { buildSecurity } from '../security';
 import type { Logger } from '../logger';
 
 export const APP_URL = 'http://localhost:5173';
 export const silentLogger = pino({ level: 'silent' });
 
-export function testEnv(databaseUrl: string) {
+export const TEST_ENCRYPTION_KEYS = `test:${Buffer.alloc(32, 7).toString('base64')}`;
+/** Stands in for Watchdog's public domain, which monitors may never target. */
+export const OWN_DOMAIN = 'watchdog.example';
+
+export function testEnv(databaseUrl: string, overrides: Record<string, string> = {}) {
   return loadEnv({
+    ENCRYPTION_KEYS: TEST_ENCRYPTION_KEYS,
+    ENCRYPTION_KEY_CURRENT: 'test',
     NODE_ENV: 'test',
     APP_URL,
     DATABASE_URL: databaseUrl,
@@ -21,6 +28,7 @@ export function testEnv(databaseUrl: string) {
     BETTER_AUTH_URL: APP_URL,
     SMTP_URL: 'smtp://localhost:1025',
     EMAIL_FROM_ACCOUNT: 'Watchdog <account@test.example>',
+    ...overrides,
   });
 }
 
@@ -37,13 +45,14 @@ export type BuiltApp = {
 export function buildApp(
   databaseUrl: string,
   logger: Logger = silentLogger,
-  options: { rateLimitPerMinute?: number } = {},
+  options: { rateLimitPerMinute?: number; allowPrivateTargets?: boolean } = {},
 ): BuiltApp {
-  const env = testEnv(databaseUrl);
+  const env = testEnv(databaseUrl, options.allowPrivateTargets ? { ALLOW_PRIVATE_TARGETS: 'true' } : {});
+  const { keys, targetPolicy } = buildSecurity(env, [OWN_DOMAIN]);
   const { db, pool } = createDb(databaseUrl);
   const mailer = createMemoryMailer();
   const auth = createAuth({ pool, db, env, mailer, logger });
-  const app = createApp({ db, env, logger, auth, rateLimitPerMinute: options.rateLimitPerMinute });
+  const app = createApp({ db, env, logger, auth, keys, targetPolicy, rateLimitPerMinute: options.rateLimitPerMinute });
   return { app, db, auth, sent: mailer.sent, destroy: () => db.destroy() };
 }
 
