@@ -52,6 +52,27 @@ export interface AuditLog {
   target_type: string;
 }
 
+export interface Checks {
+  checked_at: Timestamp;
+  connect_ms: number | null;
+  dns_ms: number | null;
+  download_ms: number | null;
+  error_message: string | null;
+  failure_reason: string | null;
+  monitor_id: string;
+  ok: boolean;
+  redirect_count: number | null;
+  region: Generated<string>;
+  resolved_ip: string | null;
+  response_bytes: number | null;
+  server_ms: number | null;
+  slow: Generated<boolean>;
+  status_code: number | null;
+  tls_ms: number | null;
+  tls_version: string | null;
+  total_ms: number | null;
+}
+
 export interface JobState {
   name: string;
   updated_at: Generated<Timestamp>;
@@ -180,6 +201,7 @@ export interface Verification {
 export interface DB {
   account: Account;
   audit_log: AuditLog;
+  checks: Checks;
   job_state: JobState;
   monitor_pauses: MonitorPauses;
   monitors: Monitors;
