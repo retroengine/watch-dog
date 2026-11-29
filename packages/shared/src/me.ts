@@ -4,9 +4,20 @@ import { isValidTimeZone } from './time-zones';
 export const ROLES = ['user', 'admin'] as const;
 export type Role = (typeof ROLES)[number];
 
+// eslint-disable-next-line no-control-regex -- the point is to reject control characters
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
+
+/** A display name: shown in the UI, emails and alerts, so short and free of control characters. */
+export const UserName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(100)
+  .refine((name) => !CONTROL_CHARS.test(name), 'Names cannot contain control characters');
+
 export const UpdateMeInput = z
   .object({
-    name: z.string().trim().min(1).max(100).optional(),
+    name: UserName.optional(),
     timezone: z.string().refine(isValidTimeZone, 'Unknown time zone').optional(),
   })
   .strict();

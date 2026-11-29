@@ -5,6 +5,7 @@ import { pinoHttp } from 'pino-http';
 import type { Auth } from './auth';
 import type { Env } from './env';
 import type { Logger } from './logger';
+import { authBodyLimit } from './middleware/auth-body-limit';
 import { forwardClientIp } from './middleware/client-ip';
 import { safeLogReq } from './middleware/log-url';
 import { errorHandler, notFound } from './middleware/error-handler';
@@ -15,7 +16,14 @@ import { requireUser } from './middleware/require-user';
 import { healthRouter } from './routes/health';
 import { meRouter } from './routes/me';
 
-export type AppDeps = { db: Db; env: Env; logger: Logger; auth: Auth };
+export type AppDeps = {
+  db: Db;
+  env: Env;
+  logger: Logger;
+  auth: Auth;
+  /** Per-user requests per minute on /api/v1 (default 300); tests lower it. */
+  rateLimitPerMinute?: number;
+};
 
 /** Builds the app from its dependencies. Never reads process.env or opens connections (main.ts does). */
 export function createApp(deps: AppDeps): Express {
@@ -37,7 +45,7 @@ export function createApp(deps: AppDeps): Express {
 
   // Better Auth reads the raw body itself, so it must come before express.json() (section 16.7).
   // Express 5 wildcards need a name.
-  app.all('/api/auth/*splat', forwardClientIp, toNodeHandler(deps.auth));
+  app.all('/api/auth/*splat', authBodyLimit(16 * 1024), forwardClientIp, toNodeHandler(deps.auth));
 
   app.use(express.json({ limit: '100kb' }));
 
@@ -46,7 +54,7 @@ export function createApp(deps: AppDeps): Express {
     '/api/v1',
     originCheck(deps.env.APP_URL),
     requireUser(deps),
-    userRateLimit({ perMinute: 300 }),
+    userRateLimit({ perMinute: deps.rateLimitPerMinute ?? 300 }),
     meRouter(deps),
   );
 
