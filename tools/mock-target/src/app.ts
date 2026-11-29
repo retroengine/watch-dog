@@ -2,6 +2,8 @@ import { gzipSync } from 'node:zlib';
 import express, { type Request, type Response } from 'express';
 
 export type MockState = {
+  /** Requests being handled right now, and the most at once since the last reset. */
+  inFlight: { now: number; peak: number };
   /** Host and port of the second origin, for /redirect-cross-origin. */
   secondOrigin: () => string;
   sites: Map<string, boolean>;
@@ -32,10 +34,25 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export function createMockApp(state: MockState) {
   const app = express();
   app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    state.inFlight.now++;
+    state.inFlight.peak = Math.max(state.inFlight.peak, state.inFlight.now);
+    res.on('close', () => state.inFlight.now--);
+    next();
+  });
   app.use(express.json());
 
   app.get('/ok', (_req, res) => {
     res.type('text/plain').send('ok');
+  });
+
+  // A server that refuses HEAD, to test the HEAD-to-GET fallback. Defined before GET, which Express
+  // would otherwise also use for HEAD.
+  app.head('/no-head', (_req, res) => {
+    res.status(405).end();
+  });
+  app.get('/no-head', (_req, res) => {
+    res.type('text/plain').send('get only');
   });
 
   app.get('/status/:code', (req, res) => {

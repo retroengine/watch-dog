@@ -21,6 +21,11 @@ export type MockTarget = {
   url: (path: string) => string;
   /** TCP connections accepted on every port since start (the SSRF suite asserts this stays 0). */
   connectionCount: () => number;
+  /** The most requests handled at once since the last reset. */
+  peakInFlight: () => number;
+  resetPeakInFlight: () => void;
+  /** Requests seen per method and path, e.g. "HEAD /no-head". */
+  requests: () => string[];
   close: () => Promise<void>;
 };
 
@@ -33,11 +38,18 @@ export async function startMockTarget(options: MockTargetOptions = {}): Promise<
     secondOrigin: () => `${host.includes(':') ? `[${host}]` : host}:${secondPort}`,
     sites: new Map(),
     flakyCounters: new Map(),
+    inFlight: { now: 0, peak: 0 },
   };
+  const seen: string[] = [];
   const app = createMockApp(state);
+  const recorder = (req: http.IncomingMessage) => {
+    seen.push(`${req.method} ${(req.url ?? '').split('?')[0]}`);
+    if (seen.length > 10_000) seen.shift();
+  };
 
   const listen = async (server: http.Server, port: number): Promise<number> => {
     server.on('connection', () => connections++);
+    server.on('request', recorder);
     servers.push(server);
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
@@ -72,6 +84,11 @@ export async function startMockTarget(options: MockTargetOptions = {}): Promise<
     caPem,
     url: (path) => `${base}${path}`,
     connectionCount: () => connections,
+    peakInFlight: () => state.inFlight.peak,
+    resetPeakInFlight: () => {
+      state.inFlight.peak = state.inFlight.now;
+    },
+    requests: () => [...seen],
     close: async () => {
       await Promise.all(
         servers.map(
