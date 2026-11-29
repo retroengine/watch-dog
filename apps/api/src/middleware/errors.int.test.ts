@@ -1,8 +1,6 @@
-import { createDb } from '@watchdog/db';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createApp } from '../app';
-import { createTestApp, silentLogger, testEnv, type TestApp } from '../test/test-app';
+import { buildApp, createTestApp, type TestApp } from '../test/test-app';
 
 let t: TestApp;
 beforeAll(async () => {
@@ -38,15 +36,14 @@ describe('error responses', () => {
     // A wrong password makes PostgreSQL fail with 28P01, an error the app doesn't know how to handle.
     const url = new URL(t.testDb.url);
     url.password = 'wrong-password';
-    const { db } = createDb(url.toString());
-    const app = createApp({ db, env: testEnv(url.toString()), logger: silentLogger });
+    const built = buildApp(url.toString());
     try {
-      const res = await request(app).get('/api/ready');
+      const res = await request(built.app).get('/api/ready');
       expect(res.status).toBe(500);
       expect(res.body.error).toMatchObject({ code: 'INTERNAL_ERROR', message: 'Something went wrong', fields: null });
       expect(res.text).not.toMatch(/password|authentication|at \w+ \(|node_modules/i);
     } finally {
-      await db.destroy();
+      await built.destroy();
     }
   });
 });
