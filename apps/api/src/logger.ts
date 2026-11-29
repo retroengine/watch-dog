@@ -1,4 +1,4 @@
-import pino, { type DestinationStream, type Logger } from 'pino';
+import pino, { stdSerializers, type DestinationStream, type Logger } from 'pino';
 
 export type { Logger };
 
@@ -7,6 +7,14 @@ export function createLogger(level: string, destination?: DestinationStream): Lo
   return pino(
     {
       level,
+      // pg errors carry `detail` ("Failing row contains (...)"), which can quote user data.
+      serializers: {
+        err: (err: Error) => {
+          const out: Record<string, unknown> = { ...stdSerializers.err(err) };
+          delete out.detail;
+          return out;
+        },
+      },
       redact: {
         paths: [
           'req.headers.authorization',

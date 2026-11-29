@@ -1,5 +1,6 @@
 import {
   evaluateHttp,
+  hostOf,
   openHeaders,
   redactSecrets,
   TEST_RUNS_CHANNEL,
@@ -13,14 +14,17 @@ import { CreateMonitor, type TestRunResult } from '@watchdog/shared';
 import { sql } from 'kysely';
 import type { Logger } from 'pino';
 import type { HostRateLimiter } from './host-rate';
-import { Limiter } from './limiter';
+import { Limiter, type HostLimiter } from './limiter';
 
 export type TestRunnerDeps = {
   db: Db;
   keys: KeyRing;
   probe: ProbeDeps;
   logger: Logger;
+  /** Test runs' own per-host bucket, smaller than the engine's, so "Test now" can't starve checks. */
   hostRate: HostRateLimiter;
+  /** Shared with the engine, so test runs count toward the two-in-flight-per-host limit. */
+  hostLimiter?: HostLimiter;
   /** Runs in flight at once (default 5). */
   concurrency?: number;
 };
@@ -34,7 +38,21 @@ type ClaimedRun = { id: string; input: unknown };
 
 const round = (n: number | null | undefined) => (typeof n === 'number' ? Math.round(n * 10) / 10 : null);
 
-function toResult(r: ProbeResult, v: Verdict): TestRunResult {
+// NUL can't be stored in jsonb; binary responses would otherwise fail to save.
+const clean = (s: string) => s.replaceAll('\u0000', '');
+
+/**
+ * The first 2 KB of the body as text, redacted BEFORE it is cut, so a secret crossing the cut is still
+ * masked: decode a little more, redact, then trim back to 2 KB.
+ */
+function preview(bytes: Uint8Array, secrets: readonly string[]): string {
+  const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes.subarray(0, PREVIEW_BYTES + 4096));
+  const redacted = secrets.length > 0 ? redactSecrets(text, secrets) : text;
+  const cut = Buffer.from(redacted, 'utf8').subarray(0, PREVIEW_BYTES);
+  return clean(new TextDecoder('utf-8', { fatal: false }).decode(cut));
+}
+
+function toResult(r: ProbeResult, v: Verdict, secrets: readonly string[]): TestRunResult {
   const timings = Object.fromEntries(Object.entries(r.timings).map(([k, value]) => [k, round(value)]));
   return {
     ok: v.ok,
@@ -45,9 +63,7 @@ function toResult(r: ProbeResult, v: Verdict): TestRunResult {
     tls: r.ok ? r.tls : null,
     redirects: r.redirects.map((h) => ({ url: h.url, statusCode: h.statusCode })),
     finalUrl: r.ok ? r.finalUrl : null,
-    bodyPreview: r.ok
-      ? new TextDecoder('utf-8', { fatal: false }).decode(r.body.bytes.subarray(0, PREVIEW_BYTES))
-      : null,
+    bodyPreview: r.ok ? preview(r.body.bytes, secrets) : null,
     truncated: r.ok ? r.body.truncated || r.body.bytes.length > PREVIEW_BYTES : false,
     assertions: v.assertions,
   };
@@ -58,13 +74,11 @@ function toResult(r: ProbeResult, v: Verdict): TestRunResult {
  * printing the Authorization header. Results are stored and returned, so secrets must never reach them.
  */
 function redactResult(result: TestRunResult, secrets: readonly string[]): TestRunResult {
-  if (secrets.length === 0) return result;
-  const r = (s: string) => redactSecrets(s, secrets);
+  const r = (s: string) => clean(secrets.length > 0 ? redactSecrets(s, secrets) : s);
   return {
     ...result,
     message: result.message === null ? null : r(result.message),
     finalUrl: result.finalUrl === null ? null : r(result.finalUrl),
-    bodyPreview: result.bodyPreview === null ? null : r(result.bodyPreview),
     redirects: result.redirects.map((h) => ({ ...h, url: r(h.url) })),
     assertions: result.assertions.map((a) => ({ ...a, message: r(a.message) })),
   };
@@ -111,7 +125,8 @@ export function createTestRunner(deps: TestRunnerDeps) {
     try {
       const stored = run.input as StoredTestRunInput;
       const monitor = CreateMonitor.parse({ ...stored.monitor, secretHeaders: [] });
-      const host = new URL(monitor.url).hostname.toLowerCase();
+      // The same host key as the engine: no brackets, no trailing dot, so `host.` can't dodge the bucket.
+      const host = hostOf(new URL(monitor.url));
       const take = deps.hostRate.tryTake(host);
       if (!take.ok) {
         await finish(
@@ -123,21 +138,29 @@ export function createTestRunner(deps: TestRunnerDeps) {
       }
       const secrets = openHeaders(deps.keys, `test_run:${run.id}`, stored.secretHeaders ?? {});
       const headers = { ...Object.fromEntries(monitor.config.headers.map((h) => [h.name, h.value])), ...secrets };
-      const result = await probeHttp(
-        {
-          url: monitor.url,
-          method: monitor.config.method,
-          headers,
-          body: monitor.config.body ?? undefined,
-          timeoutMs: monitor.timeoutMs,
-          followRedirects: monitor.config.followRedirects,
-          maxRedirects: monitor.config.maxRedirects,
-        },
-        deps.probe,
-      );
+      const probe = () =>
+        probeHttp(
+          {
+            url: monitor.url,
+            method: monitor.config.method,
+            headers,
+            body: monitor.config.body ?? undefined,
+            timeoutMs: monitor.timeoutMs,
+            followRedirects: monitor.config.followRedirects,
+            maxRedirects: monitor.config.maxRedirects,
+          },
+          deps.probe,
+        );
+      const result = await (deps.hostLimiter ? deps.hostLimiter.run(host, probe) : probe());
       // The same rules as scheduled checks, so "Test now" shows exactly why a monitor would fail.
-      const verdict = evaluateHttp(result, monitor.config, { slowThresholdMs: monitor.slowThresholdMs });
-      await finish(run.id, 'done', redactResult(toResult(result, verdict), Object.values(secrets)));
+      let verdict: Verdict;
+      try {
+        verdict = evaluateHttp(result, monitor.config, { slowThresholdMs: monitor.slowThresholdMs });
+      } catch {
+        verdict = { ok: false, reason: 'unknown', message: 'The response could not be evaluated.', assertions: [] };
+      }
+      const values = Object.values(secrets);
+      await finish(run.id, 'done', redactResult(toResult(result, verdict, values), values));
     } catch (err) {
       // One bad run never stops the others (section 13.3). Never log the input: it names secret headers.
       deps.logger.error({ err, testRunId: run.id }, 'test run failed');
