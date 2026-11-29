@@ -34,12 +34,17 @@ export type BuiltApp = {
 };
 
 /** The whole app (auth included) against any database URL, with an in-memory mailer. */
-export function buildApp(databaseUrl: string, logger: Logger = silentLogger): BuiltApp {
+export function buildApp(
+  databaseUrl: string,
+  logger: Logger = silentLogger,
+  options: { rateLimitPerMinute?: number } = {},
+): BuiltApp {
   const env = testEnv(databaseUrl);
   const { db, pool } = createDb(databaseUrl);
   const mailer = createMemoryMailer();
   const auth = createAuth({ pool, db, env, mailer, logger });
-  return { app: createApp({ db, env, logger, auth }), db, auth, sent: mailer.sent, destroy: () => db.destroy() };
+  const app = createApp({ db, env, logger, auth, rateLimitPerMinute: options.rateLimitPerMinute });
+  return { app, db, auth, sent: mailer.sent, destroy: () => db.destroy() };
 }
 
 export type TestApp = BuiltApp & { testDb: TestDatabase; close: () => Promise<void> };
