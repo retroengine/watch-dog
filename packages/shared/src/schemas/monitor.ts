@@ -1,0 +1,190 @@
+import { z } from 'zod';
+import type { FailureReason } from '../failure-reasons';
+
+export const HTTP_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
+export const JSON_OPS = [
+  'eq',
+  'neq',
+  'gt',
+  'gte',
+  'lt',
+  'lte',
+  'exists',
+  'not_exists',
+  'contains',
+  'type',
+  'length_gt',
+] as const;
+export const MONITOR_STATUSES = ['pending', 'up', 'down'] as const;
+export type MonitorStatus = (typeof MONITOR_STATUSES)[number];
+
+// Headers that frame or route the request; the probe drops them, so refuse them up front (M1 review).
+const RESERVED_HEADERS = new Set([
+  'host',
+  'content-length',
+  'transfer-encoding',
+  'connection',
+  'keep-alive',
+  'te',
+  'trailer',
+  'upgrade',
+  'expect',
+]);
+
+const HeaderName = z
+  .string()
+  .regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$/, 'Invalid header name')
+  .refine((name) => {
+    const lower = name.toLowerCase();
+    return !RESERVED_HEADERS.has(lower) && !lower.startsWith('proxy-');
+  }, 'This header is set by Watchdog and cannot be changed');
+// No CR or LF: a value must never start a new header line.
+const HeaderValue = z
+  .string()
+  .max(4096)
+  .regex(/^[^\r\n]*$/, 'Header values cannot contain line breaks');
+export const Header = z.object({ name: HeaderName, value: HeaderValue });
+export type Header = z.infer<typeof Header>;
+
+const StatusMatcher = z.string().regex(/^(?:[1-5]xx|[1-5]\d\d(?:-[1-5]\d\d)?)$/, 'Use 200, 2xx or 200-299');
+
+export const HttpConfig = z.object({
+  method: z.enum(HTTP_METHODS).default('GET'),
+  headers: z.array(Header).max(20).default([]),
+  body: z.string().max(10_000).nullable().default(null),
+  expectedStatus: z.array(StatusMatcher).min(1).max(10).default(['2xx']),
+  followRedirects: z.boolean().default(true),
+  maxRedirects: z.number().int().min(0).max(10).default(5),
+  expectFinalUrl: z.url().nullable().default(null),
+  keyword: z
+    .object({
+      text: z.string().min(1).max(200),
+      mode: z.enum(['present', 'absent']),
+      caseSensitive: z.boolean().default(false),
+    })
+    .nullable()
+    .default(null),
+  jsonAssertions: z
+    .array(
+      z.object({
+        path: z.string().min(1).max(200),
+        op: z.enum(JSON_OPS),
+        value: z.unknown().optional(),
+      }),
+    )
+    .max(10)
+    .default([]),
+});
+export type HttpConfig = z.infer<typeof HttpConfig>;
+
+const MonitorFields = z.object({
+  name: z.string().trim().min(1).max(100),
+  type: z.literal('http'), // M13 turns this into a discriminated union
+  url: z.url(),
+  intervalSeconds: z.number().int().min(30).max(86_400).default(300),
+  timeoutMs: z.number().int().min(1000).max(30_000).default(10_000),
+  failureThreshold: z.number().int().min(1).max(10).default(3),
+  recoveryThreshold: z.number().int().min(1).max(10).default(2),
+  retryDelaySeconds: z.number().int().min(10).max(300).default(30),
+  reminderMinutes: z
+    .union([z.literal(30), z.literal(60), z.literal(360), z.literal(1440)])
+    .nullable()
+    .default(null),
+  slowThresholdMs: z.number().int().min(50).max(30_000).nullable().default(null),
+  slowAlerts: z.boolean().default(false),
+  apdexTMs: z.number().int().min(50).max(10_000).default(500),
+  sslWarnDays: z.union([z.literal(0), z.literal(7), z.literal(14), z.literal(30)]).default(14),
+  config: HttpConfig.default(HttpConfig.parse({})),
+  secretHeaders: z.array(Header).max(10).default([]), // stored encrypted, never echoed
+  channelIds: z.array(z.uuid()).max(20).default([]),
+});
+
+function noDuplicateHeaderNames(
+  m: { config?: { headers?: Header[] }; secretHeaders?: { name: string }[] },
+  ctx: z.RefinementCtx,
+) {
+  const names = [...(m.config?.headers ?? []), ...(m.secretHeaders ?? [])].map((h) => h.name.toLowerCase());
+  const seen = new Set<string>();
+  for (const name of names) {
+    if (seen.has(name)) {
+      ctx.addIssue({ code: 'custom', path: ['secretHeaders'], message: `Header "${name}" is set more than once` });
+      return;
+    }
+    seen.add(name);
+  }
+}
+
+export const CreateMonitor = MonitorFields.superRefine(noDuplicateHeaderNames);
+export type CreateMonitorInput = z.infer<typeof CreateMonitor>;
+
+/**
+ * Every field optional. For secret headers, `value: null` keeps the stored value, a string replaces it,
+ * and a name left out of the list is removed. Omitting `secretHeaders` keeps them all.
+ */
+export const UpdateMonitor = MonitorFields.omit({ secretHeaders: true, config: true, type: true })
+  .partial()
+  .extend({
+    config: HttpConfig.partial().optional(),
+    secretHeaders: z
+      .array(z.object({ name: HeaderName, value: HeaderValue.nullable() }))
+      .max(10)
+      .optional(),
+  })
+  .strict();
+export type UpdateMonitorInput = z.infer<typeof UpdateMonitor>;
+
+export const TestRunRequest = z.object({ kind: z.literal('monitor'), monitor: CreateMonitor }).strict();
+export type TestRunRequestInput = z.infer<typeof TestRunRequest>;
+
+export type MaskedHeader = { name: string; value: string };
+
+export type MonitorDto = {
+  id: string;
+  name: string;
+  type: 'http';
+  url: string;
+  intervalSeconds: number;
+  timeoutMs: number;
+  failureThreshold: number;
+  recoveryThreshold: number;
+  retryDelaySeconds: number;
+  reminderMinutes: number | null;
+  slowThresholdMs: number | null;
+  slowAlerts: boolean;
+  apdexTMs: number;
+  sslWarnDays: number;
+  worstCaseDetectSeconds: number;
+  status: MonitorStatus;
+  isPaused: boolean;
+  degraded: boolean;
+  lastCheckedAt: string | null;
+  nextCheckAt: string;
+  config: HttpConfig;
+  secretHeaders: MaskedHeader[];
+  channelIds: string[];
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type TestRunStatus = 'queued' | 'running' | 'done' | 'error';
+
+export type TestRunResult =
+  | {
+      ok: true;
+      statusCode: number;
+      timings: Record<string, number | null>;
+      tls: Record<string, unknown> | null;
+      redirects: { url: string; statusCode: number }[];
+      finalUrl: string;
+      bodyPreview: string;
+      truncated: boolean;
+    }
+  | { ok: false; reason: FailureReason; message: string; timings: Record<string, number | null> };
+
+export type TestRunDto = {
+  id: string;
+  status: TestRunStatus;
+  result: TestRunResult | null;
+  createdAt: string;
+  finishedAt: string | null;
+};
