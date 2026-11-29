@@ -58,6 +58,54 @@ export interface JobState {
   value: Json;
 }
 
+export interface MonitorPauses {
+  id: Generated<Int8>;
+  monitor_id: string;
+  paused_at: Timestamp;
+  resumed_at: Timestamp | null;
+}
+
+export interface Monitors {
+  apdex_t_ms: Generated<number>;
+  claim_id: string | null;
+  config: Generated<Json>;
+  consecutive_failures: Generated<number>;
+  consecutive_slow: Generated<number>;
+  consecutive_successes: Generated<number>;
+  created_at: Generated<Timestamp>;
+  current_incident_id: string | null;
+  degraded: Generated<boolean>;
+  failure_threshold: Generated<number>;
+  first_failure_at: Timestamp | null;
+  first_success_at: Timestamp | null;
+  id: Generated<string>;
+  interval_seconds: number;
+  is_paused: Generated<boolean>;
+  last_check_summary: Json | null;
+  last_checked_at: Timestamp | null;
+  last_status_change_at: Timestamp | null;
+  name: string;
+  next_check_at: Generated<Timestamp>;
+  recovery_threshold: Generated<number>;
+  reminder_minutes: number | null;
+  retry_delay_seconds: Generated<number>;
+  secrets_encrypted: string | null;
+  slow_alerts: Generated<boolean>;
+  slow_threshold_ms: number | null;
+  ssl_alerted_days: number | null;
+  ssl_expires_at: Timestamp | null;
+  ssl_info: Json | null;
+  ssl_warn_days: Generated<number>;
+  status: Generated<string>;
+  suspended_reason: string | null;
+  target_host: string | null;
+  timeout_ms: Generated<number>;
+  type: string;
+  updated_at: Generated<Timestamp>;
+  url: string | null;
+  user_id: string;
+}
+
 export interface Plans {
   channel_types: string[];
   id: string;
@@ -98,6 +146,18 @@ export interface Session {
   userId: string;
 }
 
+export interface TestRuns {
+  created_at: Generated<Timestamp>;
+  finished_at: Timestamp | null;
+  id: Generated<string>;
+  input: Json;
+  kind: string;
+  result: Json | null;
+  started_at: Timestamp | null;
+  status: Generated<string>;
+  user_id: string;
+}
+
 export interface User {
   createdAt: Generated<Timestamp>;
   email: string;
@@ -121,10 +181,13 @@ export interface DB {
   account: Account;
   audit_log: AuditLog;
   job_state: JobState;
+  monitor_pauses: MonitorPauses;
+  monitors: Monitors;
   plans: Plans;
   profiles: Profiles;
   rateLimit: RateLimit;
   session: Session;
+  test_runs: TestRuns;
   user: User;
   verification: Verification;
 }
