@@ -20,6 +20,9 @@ export type StoredTestRunInput = {
 
 export const TEST_RUNS_CHANNEL = 'test_runs';
 
+/** A user's queued plus running test runs; more waits, so one user can't fill the worker's queue. */
+export const MAX_ACTIVE_TEST_RUNS = 3;
+
 /**
  * "Test now": the API validates and queues; the worker runs the check (section M4 step 7). The API never
  * opens a connection to the target. Secret values are sealed with the run's id as context.
@@ -30,6 +33,15 @@ export async function queueTestRun(
   input: TestRunRequestInput,
 ): Promise<{ id: string; status: 'queued' }> {
   assertTargetAllowed(input.monitor.url, deps.targetPolicy);
+  const { count } = await deps.db
+    .selectFrom('test_runs')
+    .select((eb) => eb.fn.countAll<number>().as('count'))
+    .where('user_id', '=', userId)
+    .where('status', 'in', ['queued', 'running'])
+    .executeTakeFirstOrThrow();
+  if (count >= MAX_ACTIVE_TEST_RUNS) {
+    throw new AppError('RATE_LIMITED', `Wait for your other ${count} tests to finish first.`);
+  }
   const id = randomUUID();
   const { secretHeaders, ...monitor } = input.monitor;
   const sealed: StoredSecretHeaders = {};

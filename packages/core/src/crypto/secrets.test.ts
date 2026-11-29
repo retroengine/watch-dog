@@ -64,10 +64,21 @@ describe('parseKeyRing', () => {
     ['a short key', `v1:${randomBytes(16).toString('base64')}`, 'v1'],
     ['a missing current key', `v1:${randomBytes(32).toString('base64')}`, 'v2'],
     ['the .env.example placeholder', 'v1:REPLACE_WITH_BASE64_32_BYTES', 'v1'],
+    ['a key without an id', randomBytes(32).toString('base64'), 'v1'],
     ['a duplicate id', `v1:${randomBytes(32).toString('base64')},v1:${randomBytes(32).toString('base64')}`, 'v1'],
   ])('refuses %s', (_label, spec, current) => {
     expect(() => parseKeyRing(spec, current)).toThrow(SecretError);
   });
+});
+
+it('never echoes key material in a key-ring error', () => {
+  const key = randomBytes(32).toString('base64');
+  expect(() => parseKeyRing(key, 'v1')).toThrow('Encryption key number 1');
+  try {
+    parseKeyRing(key, 'v1');
+  } catch (e) {
+    expect((e as Error).message).not.toContain(key.slice(0, 6));
+  }
 });
 
 describe('secret headers', () => {

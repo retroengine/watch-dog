@@ -10,15 +10,17 @@ export class SecretError extends Error {
 /** Parses "v1:<base64>,v2:<base64>". Every key must be exactly 32 bytes (AES-256). */
 export function parseKeyRing(spec: string, currentId: string): KeyRing {
   const keys = new Map<string, Buffer>();
-  for (const entry of spec
+  const entries = spec
     .split(',')
     .map((e) => e.trim())
-    .filter(Boolean)) {
+    .filter(Boolean);
+  for (const [index, entry] of entries.entries()) {
     const colon = entry.indexOf(':');
     const id = colon > 0 ? entry.slice(0, colon) : '';
     const key = Buffer.from(colon > 0 ? entry.slice(colon + 1) : '', 'base64');
     if (!/^[A-Za-z0-9_-]{1,16}$/.test(id) || key.length !== 32) {
-      throw new SecretError(`Encryption key "${id || entry.slice(0, 8)}" must be "<id>:<32 bytes in base64>"`);
+      // Never echo any part of the entry: without an id, its start would be key material.
+      throw new SecretError(`Encryption key number ${index + 1} must be "<id>:<32 bytes in base64>"`);
     }
     if (keys.has(id)) throw new SecretError(`Encryption key "${id}" appears twice`);
     keys.set(id, key);
@@ -53,7 +55,9 @@ export function open(ring: KeyRing, sealed: string, context: string): string {
   const key = keyId ? ring.keys.get(keyId) : undefined;
   if (!key || !iv || !tag || data === undefined || extra !== undefined) throw new SecretError('Unreadable secret');
   try {
-    const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64url'), { authTagLength: 16 });
+    const ivBytes = Buffer.from(iv, 'base64url');
+    if (ivBytes.length !== 12) throw new SecretError('Unreadable secret');
+    const decipher = createDecipheriv('aes-256-gcm', key, ivBytes, { authTagLength: 16 });
     decipher.setAAD(Buffer.from(context, 'utf8'));
     decipher.setAuthTag(Buffer.from(tag, 'base64url'));
     return Buffer.concat([decipher.update(Buffer.from(data, 'base64url')), decipher.final()]).toString('utf8');

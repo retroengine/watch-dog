@@ -50,10 +50,21 @@ describe('test runs, API side', () => {
     expect(JSON.stringify(row.input)).not.toContain('test-run-secret-777');
   });
 
-  it('answers the 11th run in a minute with RATE_LIMITED', async () => {
+  it('refuses a 4th run while three are still queued or running', async () => {
     const { agent } = await createSignedInAgent(t);
-    for (let i = 0; i < 10; i++)
+    for (let i = 0; i < 3; i++)
       expect((await agent.post('/api/v1/test-runs').set('origin', APP_URL).send(run())).status).toBe(202);
+    const res = await agent.post('/api/v1/test-runs').set('origin', APP_URL).send(run());
+    expect(res.status).toBe(429);
+    expect(res.body.error.code).toBe('RATE_LIMITED');
+  });
+
+  it('answers the 11th run in a minute with RATE_LIMITED, even when earlier runs have finished', async () => {
+    const { agent, userId } = await createSignedInAgent(t);
+    for (let i = 0; i < 10; i++) {
+      expect((await agent.post('/api/v1/test-runs').set('origin', APP_URL).send(run())).status).toBe(202);
+      await t.db.updateTable('test_runs').set({ status: 'done' }).where('user_id', '=', userId).execute();
+    }
     const res = await agent.post('/api/v1/test-runs').set('origin', APP_URL).send(run());
     expect(res.status).toBe(429);
     expect(res.body.error.code).toBe('RATE_LIMITED');
