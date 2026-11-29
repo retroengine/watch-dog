@@ -8,7 +8,8 @@ export function createLogger(level: string, destination?: DestinationStream): Lo
     {
       level,
       redact: {
-        paths: ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]'],
+        // Location: auth redirects carry one-time tokens (the reset link redirects to `...?token=`).
+        paths: ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]', 'res.headers.location'],
         censor: '[redacted]',
       },
     },

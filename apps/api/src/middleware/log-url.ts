@@ -1,0 +1,22 @@
+/**
+ * The request URL as it may appear in logs. Better Auth puts one-time tokens in URLs (the verification
+ * link's query, the reset link's path), so auth URLs lose their query and token segments (section 13.6).
+ */
+export function safeLogUrl(url: string): string {
+  if (!isAuthUrl(url)) return url;
+  const path = url.split('?', 1)[0] ?? url;
+  return path.replace(/^(\/api\/auth\/reset-password\/)[^/]+/, '$1[redacted]');
+}
+
+type SerializedReq = { url: string; query?: unknown; params?: unknown };
+
+/** pino-http's request serializer: also drops Express's parsed query and params on auth URLs. */
+export function safeLogReq<T extends SerializedReq>(req: T): T {
+  if (!isAuthUrl(req.url)) return req;
+  const { query: _query, params: _params, ...rest } = req;
+  return { ...rest, url: safeLogUrl(req.url) } as T;
+}
+
+function isAuthUrl(url: string): boolean {
+  return url.startsWith('/api/auth/');
+}
