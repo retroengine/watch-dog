@@ -8,7 +8,7 @@ import {
   resumeMonitor,
   updateMonitor,
 } from '@watchdog/core';
-import { CreateMonitor, ListChecksQuery, UpdateMonitor } from '@watchdog/shared';
+import { CreateMonitor, keepProvided, ListChecksQuery, UpdateMonitor } from '@watchdog/shared';
 import { Router } from 'express';
 import type { AppDeps } from '../app';
 import { currentUser } from '../middleware/require-user';
@@ -34,7 +34,7 @@ export function monitorsRouter(deps: AppDeps): Router {
   });
 
   router.patch('/monitors/:id', async (req, res) => {
-    const patch = parse(UpdateMonitor, req.body);
+    const patch = keepProvided(parse(UpdateMonitor, req.body), req.body);
     res.json(await updateMonitor(core, currentUser(req).id, req.params.id, patch, String(req.id)));
   });
 

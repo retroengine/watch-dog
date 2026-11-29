@@ -166,7 +166,20 @@ export async function updateMonitor(
     const { config: configPatch, secretHeaders: secretPatch, channelIds: _channels, ...fields } = patch;
 
     // Validate the merged result with the same schema as create.
-    const merged = CreateMonitor.parse({ ...before, ...fields, config: { ...before.config, ...configPatch } });
+    const parsed = CreateMonitor.safeParse({ ...before, ...fields, config: { ...before.config, ...configPatch } });
+    if (!parsed.success) {
+      const fieldErrors: Record<string, string[]> = {};
+      for (const issue of parsed.error.issues)
+        (fieldErrors[issue.path.join('.') || 'monitor'] ??= []).push(issue.message);
+      throw new AppError('VALIDATION_FAILED', 'Some fields are invalid', fieldErrors);
+    }
+    const merged = parsed.data;
+    const patchNames = (secretPatch ?? []).map((h) => h.name.toLowerCase());
+    if (new Set(patchNames).size !== patchNames.length) {
+      throw new AppError('VALIDATION_FAILED', 'Some fields are invalid', {
+        secretHeaders: ['A secret header is listed more than once'],
+      });
+    }
 
     const storedBefore = parseStoredSecrets(row.secrets_encrypted);
     let stored = storedBefore;
@@ -194,7 +207,8 @@ export async function updateMonitor(
       });
     }
 
-    const url = merged.url === before.url ? new URL(merged.url) : assertTargetAllowed(merged.url, deps.targetPolicy);
+    // Always re-check, even an unchanged URL: the policy may have changed since it was saved.
+    const url = assertTargetAllowed(merged.url, deps.targetPolicy);
     const host = hostOf(url);
     if (merged.intervalSeconds !== before.intervalSeconds) {
       assertInterval(merged.intervalSeconds, (await planFor(trx, userId, false)).min_interval_seconds);

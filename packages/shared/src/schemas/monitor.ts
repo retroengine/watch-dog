@@ -133,6 +133,22 @@ export const UpdateMonitor = MonitorFields.omit({ secretHeaders: true, config: t
   .strict();
 export type UpdateMonitorInput = z.infer<typeof UpdateMonitor>;
 
+const hasOwn = (o: unknown, key: string) => typeof o === 'object' && o !== null && Object.hasOwn(o, key);
+
+/**
+ * Keeps only the fields the client actually sent. Zod 4 fills `.default()`s even inside `.partial()`, so
+ * without this a PATCH of just the name would reset the interval, thresholds and config to defaults.
+ */
+export function keepProvided(parsed: UpdateMonitorInput, raw: unknown): UpdateMonitorInput {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(parsed)) if (hasOwn(raw, key)) out[key] = value;
+  if (parsed.config && hasOwn(raw, 'config')) {
+    const rawConfig = (raw as { config: unknown }).config;
+    out.config = Object.fromEntries(Object.entries(parsed.config).filter(([key]) => hasOwn(rawConfig, key)));
+  }
+  return out as UpdateMonitorInput;
+}
+
 export const TestRunRequest = z.object({ kind: z.literal('monitor'), monitor: CreateMonitor }).strict();
 export type TestRunRequestInput = z.infer<typeof TestRunRequest>;
 

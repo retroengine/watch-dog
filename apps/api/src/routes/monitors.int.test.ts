@@ -294,6 +294,69 @@ describe('updates and state', () => {
     ).toBe(400);
   });
 
+  it('changes only the fields sent: a rename keeps a custom interval, thresholds, headers and state', async () => {
+    const { agent } = await createSignedInAgent(t);
+    const { body } = await create(agent, {
+      ...minimal(),
+      intervalSeconds: 600,
+      failureThreshold: 5,
+      timeoutMs: 15_000,
+      config: { headers: [{ name: 'Accept', value: 'application/json' }], expectedStatus: ['200'] },
+    });
+    await t.db.updateTable('monitors').set({ consecutive_failures: 2 }).where('id', '=', body.id).execute();
+    const res = await agent.patch(`/api/v1/monitors/${body.id}`).set('origin', APP_URL).send({ name: 'Renamed' });
+    expect(res.body).toMatchObject({
+      name: 'Renamed',
+      intervalSeconds: 600,
+      failureThreshold: 5,
+      timeoutMs: 15_000,
+      config: { headers: [{ name: 'Accept', value: 'application/json' }], expectedStatus: ['200'] },
+    });
+    expect((await state(body.id)).consecutive_failures).toBe(2);
+  });
+
+  it('changes one config field without wiping the others', async () => {
+    const { agent } = await createSignedInAgent(t);
+    const { body } = await create(agent, {
+      ...minimal(),
+      config: { headers: [{ name: 'Accept', value: 'text/html' }], keyword: { text: 'Shop', mode: 'present' } },
+    });
+    const res = await agent
+      .patch(`/api/v1/monitors/${body.id}`)
+      .set('origin', APP_URL)
+      .send({ config: { followRedirects: false } });
+    expect(res.body.config).toMatchObject({
+      followRedirects: false,
+      headers: [{ name: 'Accept', value: 'text/html' }],
+      keyword: { text: 'Shop', mode: 'present' },
+    });
+  });
+
+  it('answers 400 with field errors, not 500, for duplicate headers in an update', async () => {
+    const { agent } = await createSignedInAgent(t);
+    const { body } = await create(agent, minimal());
+    const path = `/api/v1/monitors/${body.id}`;
+    const dupSecrets = await agent
+      .patch(path)
+      .set('origin', APP_URL)
+      .send({
+        secretHeaders: [
+          { name: 'X-Key', value: 'aaaaaaaaaaaa' },
+          { name: 'x-key', value: 'bbbbbbbbbbbb' },
+        ],
+      });
+    expect(dupSecrets.status).toBe(400);
+    const dupPlain = await agent
+      .patch(path)
+      .set('origin', APP_URL)
+      .send({
+        config: { headers: [{ name: 'Accept', value: 'a' }], expectedStatus: ['2xx'] },
+        secretHeaders: [{ name: 'accept', value: 'secret-value-123' }],
+      });
+    expect(dupPlain.status).toBe(400);
+    expect(dupPlain.body.error.code).toBe('VALIDATION_FAILED');
+  });
+
   it('pause then resume leaves one closed monitor_pauses row, and both are idempotent', async () => {
     const { agent } = await createSignedInAgent(t);
     const { body } = await create(agent, minimal());
