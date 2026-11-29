@@ -7,6 +7,7 @@ import {
 import { createDb } from '@watchdog/db';
 import { createProbeDeps } from '@watchdog/probe';
 import pino from 'pino';
+import { serializeError } from './logging';
 import { HostRateLimiter } from './engine/host-rate';
 import { HostLimiter, Limiter } from './engine/limiter';
 import { runScheduler } from './engine/scheduler';
@@ -17,7 +18,7 @@ import { schedule } from './jobs/cron';
 import { ensurePartitions } from './jobs/partitions';
 
 const env = loadEnv(process.env);
-const logger = pino({ level: env.LOG_LEVEL });
+const logger = pino({ level: env.LOG_LEVEL, serializers: { err: serializeError } });
 const keys = parseKeyRing(env.ENCRYPTION_KEYS, env.ENCRYPTION_KEY_CURRENT);
 assertKeyRingAllowedIn(env.NODE_ENV, keys);
 const { db } = createDb(env.DATABASE_URL);
@@ -35,10 +36,15 @@ const probe = createProbeDeps({
 
 logger.info({ roles: env.WORKER_ROLES }, 'worker starting');
 const running: { stop: () => Promise<void> }[] = [];
-// Shared by scheduled checks and test runs, so neither can push one host past its rate.
+// Scheduled checks get the full per-host rate; test runs a separate, smaller one, so "Test now" can never
+// use up the budget that other users' scheduled checks depend on. The in-flight limit is shared.
 const hostRate = new HostRateLimiter(MAX_CHECKS_PER_MINUTE_PER_HOST);
+const testRunHostRate = new HostRateLimiter(5);
+const hostLimiter = new HostLimiter(2);
 if (env.WORKER_ROLES.includes('engine')) {
-  running.push(createTestRunner({ db, keys, probe, logger, hostRate }).start(env.DATABASE_URL));
+  running.push(
+    createTestRunner({ db, keys, probe, logger, hostRate: testRunHostRate, hostLimiter }).start(env.DATABASE_URL),
+  );
   const abort = new AbortController();
   const engine = runScheduler(
     {
@@ -46,7 +52,7 @@ if (env.WORKER_ROLES.includes('engine')) {
       keys,
       probe,
       limiter: new Limiter(env.ENGINE_CONCURRENCY),
-      hostLimiter: new HostLimiter(2),
+      hostLimiter,
       hostRate,
       logger,
       region: env.ENGINE_REGION,
