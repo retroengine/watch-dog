@@ -1,13 +1,19 @@
+import { createSmtpMailer } from '@watchdog/core';
 import { createDb } from '@watchdog/db';
 import { createApp } from './app';
+import { createAuth } from './auth';
 import { loadEnv } from './env';
 import { createLogger } from './logger';
 
 const env = loadEnv(process.env);
 const logger = createLogger(env.LOG_LEVEL);
-const { db } = createDb(env.DATABASE_URL);
+const { db, pool } = createDb(env.DATABASE_URL);
+const mailer = createSmtpMailer({ smtpUrl: env.SMTP_URL, fromAccount: env.EMAIL_FROM_ACCOUNT });
+const auth = createAuth({ pool, db, env, mailer, logger });
 
-const server = createApp({ db, env, logger }).listen(env.PORT, () => logger.info(`api listening on :${env.PORT}`));
+const server = createApp({ db, env, logger, auth }).listen(env.PORT, () =>
+  logger.info(`api listening on :${env.PORT}`),
+);
 
 let stopping = false;
 function stop(signal: string) {

@@ -1,13 +1,21 @@
 import type { Db } from '@watchdog/db';
+import { toNodeHandler } from 'better-auth/node';
 import express, { type Express } from 'express';
 import { pinoHttp } from 'pino-http';
+import type { Auth } from './auth';
 import type { Env } from './env';
 import type { Logger } from './logger';
+import { forwardClientIp } from './middleware/client-ip';
+import { safeLogReq } from './middleware/log-url';
 import { errorHandler, notFound } from './middleware/error-handler';
+import { originCheck } from './middleware/origin-check';
+import { userRateLimit } from './middleware/rate-limit';
 import { requestId } from './middleware/request-id';
+import { requireUser } from './middleware/require-user';
 import { healthRouter } from './routes/health';
+import { meRouter } from './routes/me';
 
-export type AppDeps = { db: Db; env: Env; logger: Logger };
+export type AppDeps = { db: Db; env: Env; logger: Logger; auth: Auth };
 
 /** Builds the app from its dependencies. Never reads process.env or opens connections (main.ts does). */
 export function createApp(deps: AppDeps): Express {
@@ -21,12 +29,26 @@ export function createApp(deps: AppDeps): Express {
       genReqId: requestId,
       // Health probes every few seconds would drown the logs.
       autoLogging: { ignore: (req) => req.url === '/api/health' || req.url === '/api/ready' },
+      serializers: {
+        req: safeLogReq,
+      },
     }),
   );
-  // M3 mounts Better Auth here, before express.json() (section 16.7).
+
+  // Better Auth reads the raw body itself, so it must come before express.json() (section 16.7).
+  // Express 5 wildcards need a name.
+  app.all('/api/auth/*splat', forwardClientIp, toNodeHandler(deps.auth));
+
   app.use(express.json({ limit: '100kb' }));
 
   app.use('/api', healthRouter(deps));
+  app.use(
+    '/api/v1',
+    originCheck(deps.env.APP_URL),
+    requireUser(deps),
+    userRateLimit({ perMinute: 300 }),
+    meRouter(deps),
+  );
 
   app.use(notFound);
   app.use(errorHandler(deps.logger));
