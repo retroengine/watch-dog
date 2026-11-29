@@ -2,6 +2,21 @@ import { nextCheckAt } from '@watchdog/core';
 import { sql } from 'kysely';
 import type { CheckOutcome, ClaimedMonitor, EngineDeps } from './types';
 
+/**
+ * Gives a claim back unchecked, due again after `delayMs`: used when the host's rate is used up. Part of
+ * this module because it writes monitor state, which only this module does.
+ */
+export async function deferClaim(deps: EngineDeps, claim: ClaimedMonitor, delayMs: number): Promise<void> {
+  if (claim.claim_id === null) return;
+  await deps.db
+    .updateTable('monitors')
+    .set({ next_check_at: sql`now() + make_interval(secs => ${delayMs / 1000})`, claim_id: null })
+    .where('id', '=', claim.id)
+    .where('claim_id', '=', claim.claim_id)
+    .execute();
+  deps.stats.deferred++;
+}
+
 const ms = (n: number | null | undefined) => (typeof n === 'number' ? Math.round(n) : null);
 
 export function toCheckRow(monitorId: string, outcome: CheckOutcome, region: string) {

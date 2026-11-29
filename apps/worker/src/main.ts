@@ -1,7 +1,13 @@
-import { assertKeyRingAllowedIn, hostOf, parseKeyRing } from '@watchdog/core';
+import {
+  assertKeyRingAllowedIn,
+  buildTargetPolicy,
+  MAX_CHECKS_PER_MINUTE_PER_HOST,
+  parseKeyRing,
+} from '@watchdog/core';
 import { createDb } from '@watchdog/db';
 import { createProbeDeps } from '@watchdog/probe';
 import pino from 'pino';
+import { HostRateLimiter } from './engine/host-rate';
 import { HostLimiter, Limiter } from './engine/limiter';
 import { runScheduler } from './engine/scheduler';
 import { createTestRunner } from './engine/test-runner';
@@ -18,19 +24,21 @@ const { db } = createDb(env.DATABASE_URL);
 
 // createProbeDeps refuses relaxed policies outside development and test.
 const probe = createProbeDeps({
-  policy: {
+  policy: buildTargetPolicy({
+    appUrl: env.APP_URL,
     allowPrivateTargets: env.ALLOW_PRIVATE_TARGETS,
-    allowAnyPort: env.ALLOW_PRIVATE_TARGETS,
-    blockedHosts: new Set([hostOf(new URL(env.APP_URL))]),
-  },
+    extraBlockedHosts: env.BLOCKED_TARGET_HOSTS,
+  }),
   userAgent: env.PROBE_USER_AGENT,
   nodeEnv: env.NODE_ENV,
 });
 
 logger.info({ roles: env.WORKER_ROLES }, 'worker starting');
 const running: { stop: () => Promise<void> }[] = [];
+// Shared by scheduled checks and test runs, so neither can push one host past its rate.
+const hostRate = new HostRateLimiter(MAX_CHECKS_PER_MINUTE_PER_HOST);
 if (env.WORKER_ROLES.includes('engine')) {
-  running.push(createTestRunner({ db, keys, probe, logger }).start(env.DATABASE_URL));
+  running.push(createTestRunner({ db, keys, probe, logger, hostRate }).start(env.DATABASE_URL));
   const abort = new AbortController();
   const engine = runScheduler(
     {
@@ -39,6 +47,7 @@ if (env.WORKER_ROLES.includes('engine')) {
       probe,
       limiter: new Limiter(env.ENGINE_CONCURRENCY),
       hostLimiter: new HostLimiter(2),
+      hostRate,
       logger,
       region: env.ENGINE_REGION,
       stats: newStats(),

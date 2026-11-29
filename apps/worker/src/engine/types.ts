@@ -2,6 +2,7 @@ import type { KeyRing, MonitorRow, Verdict } from '@watchdog/core';
 import type { Db } from '@watchdog/db';
 import type { ProbeDeps, ProbeResult } from '@watchdog/probe';
 import type { Logger } from 'pino';
+import type { HostRateLimiter } from './host-rate';
 import type { HostLimiter, Limiter } from './limiter';
 
 export type ClaimedMonitor = MonitorRow & { due_at: Date };
@@ -14,7 +15,7 @@ export type CheckOutcome = {
 };
 
 /** Plain counters until prom-client arrives in M11. */
-export type EngineStats = { checks: number; staleResults: number; scheduleLagMs: number[] };
+export type EngineStats = { checks: number; staleResults: number; deferred: number; scheduleLagMs: number[] };
 
 export type EngineDeps = {
   db: Db;
@@ -22,6 +23,7 @@ export type EngineDeps = {
   probe: ProbeDeps;
   limiter: Limiter;
   hostLimiter: HostLimiter;
+  hostRate: HostRateLimiter;
   logger: Logger;
   region: string;
   stats: EngineStats;
@@ -31,5 +33,5 @@ export type EngineDeps = {
 };
 
 export function newStats(): EngineStats {
-  return { checks: 0, staleResults: 0, scheduleLagMs: [] };
+  return { checks: 0, staleResults: 0, deferred: 0, scheduleLagMs: [] };
 }

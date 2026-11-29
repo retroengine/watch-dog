@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { applyResult } from './apply-result';
+import { applyResult, deferClaim } from './apply-result';
 import { claimDueMonitors } from './claim';
 import { runHttpCheck } from './run-check';
 import type { ClaimedMonitor, EngineDeps } from './types';
@@ -14,6 +14,11 @@ export async function checkAndRecord(deps: EngineDeps, monitor: ClaimedMonitor):
   try {
     deps.stats.scheduleLagMs.push(Date.now() - new Date(monitor.due_at).getTime());
     if (deps.stats.scheduleLagMs.length > 1000) deps.stats.scheduleLagMs.shift();
+    const take = deps.hostRate.tryTake(monitor.target_host ?? '');
+    if (!take.ok) {
+      await deferClaim(deps, monitor, take.retryAfterMs);
+      return;
+    }
     const outcome = await runHttpCheck(deps, monitor);
     if (await applyResult(deps, monitor, outcome)) deps.stats.checks++;
   } catch (err) {

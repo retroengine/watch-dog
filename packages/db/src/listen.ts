@@ -1,6 +1,12 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import pg from 'pg';
 
+/** end() can hang on a dead socket; never wait for it more than two seconds. */
+async function endQuietly(client: pg.Client | null): Promise<void> {
+  if (!client) return;
+  await Promise.race([client.end().catch(() => {}), sleep(2000)]);
+}
+
 export type ListenLogger = { warn(obj: object, msg: string): void };
 
 /** Channel names are fixed in code, never user input; this keeps them that way. */
@@ -25,7 +31,8 @@ export function listen(
 
   async function connect(attempt: number): Promise<void> {
     if (stopped) return;
-    const c = new pg.Client({ connectionString: url });
+    // keepAlive notices a half-open connection, which would otherwise hang silently.
+    const c = new pg.Client({ connectionString: url, keepAlive: true });
     client = c;
     c.on('notification', (msg) => onMessage(msg.channel, msg.payload ?? ''));
     c.on('error', (err) => {
@@ -50,7 +57,7 @@ export function listen(
     if (stopped || reconnecting) return;
     reconnecting = true;
     try {
-      await client?.end().catch(() => {});
+      await endQuietly(client);
       await sleep(Math.min(30_000, baseDelay * 2 ** Math.max(0, attempt - 1)));
     } finally {
       reconnecting = false;
@@ -62,7 +69,7 @@ export function listen(
   return {
     stop: async () => {
       stopped = true;
-      await client?.end().catch(() => {});
+      await endQuietly(client);
     },
   };
 }

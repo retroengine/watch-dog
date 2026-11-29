@@ -23,6 +23,15 @@ const EnvSchema = z
     ENCRYPTION_KEYS: z.string().min(1),
     ENCRYPTION_KEY_CURRENT: z.string().min(1),
     ALLOW_PRIVATE_TARGETS: z.stringbool().default(false),
+    BLOCKED_TARGET_HOSTS: z
+      .string()
+      .default('')
+      .transform((s) =>
+        s
+          .split(',')
+          .map((h) => h.trim())
+          .filter(Boolean),
+      ),
     ENGINE_CONCURRENCY: z.coerce.number().int().min(1).max(1000).default(100),
     ENGINE_REGION: z.string().min(1).max(32).default('primary'),
     PROBE_USER_AGENT: z.string().min(1).default('WatchdogBot/1.0'),
