@@ -35,6 +35,32 @@ describe('loadEnv', () => {
     );
   });
 
+  it('refuses http:// URLs in production, because session cookies would lose Secure', () => {
+    const prod = { ...valid, NODE_ENV: 'production' };
+    expect(() => loadEnv(prod)).toThrow(/APP_URL: Must be https/);
+    expect(() => loadEnv(prod)).toThrow(/BETTER_AUTH_URL: Must be https/);
+  });
+
+  it('refuses a BETTER_AUTH_URL on another origin than APP_URL in production', () => {
+    const prod = {
+      ...valid,
+      NODE_ENV: 'production',
+      APP_URL: 'https://watchdog.example',
+      BETTER_AUTH_URL: 'https://auth.other.example',
+    };
+    expect(() => loadEnv(prod)).toThrow(/BETTER_AUTH_URL: Must have the same origin as APP_URL/);
+  });
+
+  it('accepts matching https URLs and a real secret in production', () => {
+    const prod = {
+      ...valid,
+      NODE_ENV: 'production',
+      APP_URL: 'https://watchdog.example',
+      BETTER_AUTH_URL: 'https://watchdog.example',
+    };
+    expect(loadEnv(prod).NODE_ENV).toBe('production');
+  });
+
   it('treats empty optional OAuth variables as unset', () => {
     expect(loadEnv({ ...valid, GOOGLE_CLIENT_ID: '' }).GOOGLE_CLIENT_ID).toBeUndefined();
   });

@@ -2,14 +2,21 @@ import pino, { type DestinationStream, type Logger } from 'pino';
 
 export type { Logger };
 
-/** JSON logs that never contain credentials (section 13.6). */
+/** JSON logs that never contain credentials or one-time tokens (section 13.6). */
 export function createLogger(level: string, destination?: DestinationStream): Logger {
   return pino(
     {
       level,
       redact: {
-        // Location: auth redirects carry one-time tokens (the reset link redirects to `...?token=`).
-        paths: ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]', 'res.headers.location'],
+        paths: [
+          'req.headers.authorization',
+          'req.headers.cookie',
+          // After the reset link, the app page's URL holds the token, and its requests send it as Referer.
+          'req.headers.referer',
+          'res.headers["set-cookie"]',
+          // Auth redirects carry one-time tokens (the reset link redirects to `...?token=`).
+          'res.headers.location',
+        ],
         censor: '[redacted]',
       },
     },

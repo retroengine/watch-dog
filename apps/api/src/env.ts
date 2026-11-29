@@ -22,9 +22,24 @@ const EnvSchema = z
     SMTP_URL: z.url(),
     EMAIL_FROM_ACCOUNT: z.string().min(3),
   })
-  .refine((e) => !(e.NODE_ENV === 'production' && e.BETTER_AUTH_SECRET === DEV_ONLY_AUTH_SECRET), {
-    path: ['BETTER_AUTH_SECRET'],
-    message: 'The development placeholder is not allowed in production. Generate one with: openssl rand -base64 32',
+  .superRefine((e, ctx) => {
+    if (e.NODE_ENV !== 'production') return;
+    if (e.BETTER_AUTH_SECRET === DEV_ONLY_AUTH_SECRET) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['BETTER_AUTH_SECRET'],
+        message: 'The development placeholder is not allowed in production. Generate one with: openssl rand -base64 32',
+      });
+    }
+    // Session cookies are Secure only when the auth URL is https; email links are built from it.
+    for (const key of ['APP_URL', 'BETTER_AUTH_URL'] as const) {
+      if (new URL(e[key]).protocol !== 'https:') {
+        ctx.addIssue({ code: 'custom', path: [key], message: 'Must be https:// in production' });
+      }
+    }
+    if (new URL(e.APP_URL).origin !== new URL(e.BETTER_AUTH_URL).origin) {
+      ctx.addIssue({ code: 'custom', path: ['BETTER_AUTH_URL'], message: 'Must have the same origin as APP_URL' });
+    }
   });
 
 export type Env = z.infer<typeof EnvSchema>;
