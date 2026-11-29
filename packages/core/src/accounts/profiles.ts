@@ -32,9 +32,14 @@ export async function ensureProfile(db: Db, userId: string): Promise<Profile> {
   };
 }
 
-/** What the account uses against its plan. Monitors are counted from M4, status pages from M10. */
-async function countUsage(_db: Db, _userId: string): Promise<{ monitors: number; statusPages: number }> {
-  return { monitors: 0, statusPages: 0 };
+/** What the account uses against its plan. Status pages are counted from M10. */
+async function countUsage(db: Db, userId: string): Promise<{ monitors: number; statusPages: number }> {
+  const { count } = await db
+    .selectFrom('monitors')
+    .select((eb) => eb.fn.countAll<number>().as('count'))
+    .where('user_id', '=', userId)
+    .executeTakeFirstOrThrow();
+  return { monitors: count, statusPages: 0 };
 }
 
 export async function getMe(db: Db, userId: string): Promise<MeDto> {

@@ -1,0 +1,308 @@
+import { randomUUID } from 'node:crypto';
+import type { Db } from '@watchdog/db';
+import {
+  AppError,
+  CreateMonitor,
+  type CreateMonitorInput,
+  type MonitorDto,
+  type UpdateMonitorInput,
+} from '@watchdog/shared';
+import { sql } from 'kysely';
+import { recordAudit } from '../accounts/audit';
+import { parseStoredSecrets, sealHeader, type StoredSecretHeaders } from '../crypto';
+import { assertTargetAllowed, hostOf } from '../targets';
+import { storedConfig, toMonitorDto } from './dto';
+import { assertInterval, assertTargetRate, planFor } from './limits';
+import { resetMonitorState } from './state';
+import { isUuid, type MonitorDeps, type MonitorRow } from './types';
+
+const notFound = () => new AppError('NOT_FOUND', 'Not found');
+
+/** Alert channels arrive in M7; until then a monitor can't be linked to any. */
+function assertNoChannels(channelIds: readonly string[] | undefined): void {
+  if (channelIds && channelIds.length > 0) {
+    throw new AppError('VALIDATION_FAILED', 'Some fields are invalid', {
+      channelIds: ['Alert channels are not available yet'],
+    });
+  }
+}
+
+function sealAll(deps: MonitorDeps, monitorId: string, headers: readonly { name: string; value: string }[]) {
+  const out: StoredSecretHeaders = {};
+  for (const h of headers) out[h.name] = sealHeader(deps.keys, `monitor:${monitorId}`, h.name, h.value);
+  return out;
+}
+
+function secretsColumn(stored: StoredSecretHeaders): string | null {
+  return Object.keys(stored).length > 0 ? JSON.stringify(stored) : null;
+}
+
+function configColumn(input: CreateMonitorInput, secretNames: string[]) {
+  return JSON.stringify({ ...input.config, secretHeaderNames: secretNames });
+}
+
+export async function listMonitors(db: Db, userId: string): Promise<MonitorDto[]> {
+  const rows = await db
+    .selectFrom('monitors')
+    .selectAll()
+    .where('user_id', '=', userId)
+    .orderBy('created_at')
+    .execute();
+  return rows.map(toMonitorDto);
+}
+
+async function findOwned(db: Db, userId: string, id: string, lock = false): Promise<MonitorRow> {
+  if (!isUuid(id)) throw notFound();
+  let query = db.selectFrom('monitors').selectAll().where('id', '=', id).where('user_id', '=', userId);
+  if (lock) query = query.forUpdate();
+  return query.executeTakeFirstOrThrow(notFound);
+}
+
+export async function getMonitor(db: Db, userId: string, id: string): Promise<MonitorDto> {
+  return toMonitorDto(await findOwned(db, userId, id));
+}
+
+/**
+ * Creates a monitor. The profile row lock makes count-then-insert safe under parallel requests
+ * (section 16.5); the host advisory lock does the same for the per-target cap.
+ */
+export async function createMonitor(
+  deps: MonitorDeps,
+  userId: string,
+  input: CreateMonitorInput,
+  requestId: string | null,
+): Promise<MonitorDto> {
+  const url = assertTargetAllowed(input.url, deps.targetPolicy);
+  const host = hostOf(url);
+  assertNoChannels(input.channelIds);
+
+  return deps.db.transaction().execute(async (trx) => {
+    const plan = await planFor(trx, userId, true);
+    const { count } = await trx
+      .selectFrom('monitors')
+      .select((eb) => eb.fn.countAll<number>().as('count'))
+      .where('user_id', '=', userId)
+      .executeTakeFirstOrThrow();
+    if (count >= plan.max_monitors) {
+      throw new AppError('QUOTA_EXCEEDED', `Your plan allows ${plan.max_monitors} monitors.`);
+    }
+    assertInterval(input.intervalSeconds, plan.min_interval_seconds);
+    await assertTargetRate(trx, host, input.intervalSeconds, null);
+
+    // The id is made here, not by the database, because it is part of the secrets' encryption context.
+    const id = randomUUID();
+    const secrets = sealAll(deps, id, input.secretHeaders);
+    const row = await trx
+      .insertInto('monitors')
+      .values({
+        id,
+        user_id: userId,
+        name: input.name,
+        type: input.type,
+        url: url.href,
+        target_host: host,
+        config: configColumn(input, Object.keys(secrets)),
+        secrets_encrypted: secretsColumn(secrets),
+        interval_seconds: input.intervalSeconds,
+        timeout_ms: input.timeoutMs,
+        failure_threshold: input.failureThreshold,
+        recovery_threshold: input.recoveryThreshold,
+        retry_delay_seconds: input.retryDelaySeconds,
+        reminder_minutes: input.reminderMinutes,
+        slow_threshold_ms: input.slowThresholdMs,
+        slow_alerts: input.slowAlerts,
+        apdex_t_ms: input.apdexTMs,
+        ssl_warn_days: input.sslWarnDays,
+      })
+      .returningAll()
+      .executeTakeFirstOrThrow();
+    await recordAudit(trx, {
+      actorId: userId,
+      action: 'monitor.create',
+      targetType: 'monitor',
+      targetId: id,
+      requestId,
+      details: { host },
+    });
+    return toMonitorDto(row);
+  });
+}
+
+function rowToInput(row: MonitorRow): CreateMonitorInput {
+  return CreateMonitor.parse({
+    name: row.name,
+    type: 'http',
+    url: row.url,
+    intervalSeconds: row.interval_seconds,
+    timeoutMs: row.timeout_ms,
+    failureThreshold: row.failure_threshold,
+    recoveryThreshold: row.recovery_threshold,
+    retryDelaySeconds: row.retry_delay_seconds,
+    reminderMinutes: row.reminder_minutes,
+    slowThresholdMs: row.slow_threshold_ms,
+    slowAlerts: row.slow_alerts,
+    apdexTMs: row.apdex_t_ms,
+    sslWarnDays: row.ssl_warn_days,
+    config: storedConfig(row.config),
+  });
+}
+
+/** What a check sends and how it is judged. A change here resets state; a rename doesn't. */
+function checkDefinition(m: CreateMonitorInput, secrets: StoredSecretHeaders) {
+  return JSON.stringify([m.url, m.config, m.intervalSeconds, m.timeoutMs, Object.values(secrets).map((s) => s.sealed)]);
+}
+
+export async function updateMonitor(
+  deps: MonitorDeps,
+  userId: string,
+  id: string,
+  patch: UpdateMonitorInput,
+  requestId: string | null,
+): Promise<MonitorDto> {
+  assertNoChannels(patch.channelIds);
+  return deps.db.transaction().execute(async (trx) => {
+    const row = await findOwned(trx, userId, id, true);
+    const before = rowToInput(row);
+    const { config: configPatch, secretHeaders: secretPatch, channelIds: _channels, ...fields } = patch;
+
+    // Validate the merged result with the same schema as create.
+    const merged = CreateMonitor.parse({ ...before, ...fields, config: { ...before.config, ...configPatch } });
+
+    const storedBefore = parseStoredSecrets(row.secrets_encrypted);
+    let stored = storedBefore;
+    if (secretPatch) {
+      stored = {};
+      for (const h of secretPatch) {
+        if (h.value === null) {
+          const kept = Object.entries(storedBefore).find(([name]) => name.toLowerCase() === h.name.toLowerCase());
+          if (!kept) {
+            throw new AppError('VALIDATION_FAILED', 'Some fields are invalid', {
+              secretHeaders: [`No stored value for "${h.name}" to keep`],
+            });
+          }
+          stored[kept[0]] = kept[1];
+        } else {
+          stored[h.name] = sealHeader(deps.keys, `monitor:${row.id}`, h.name, h.value);
+        }
+      }
+    }
+    const plainNames = new Set(merged.config.headers.map((h) => h.name.toLowerCase()));
+    const clash = Object.keys(stored).find((name) => plainNames.has(name.toLowerCase()));
+    if (clash) {
+      throw new AppError('VALIDATION_FAILED', 'Some fields are invalid', {
+        secretHeaders: [`Header "${clash}" is set more than once`],
+      });
+    }
+
+    const url = merged.url === before.url ? new URL(merged.url) : assertTargetAllowed(merged.url, deps.targetPolicy);
+    const host = hostOf(url);
+    if (merged.intervalSeconds !== before.intervalSeconds) {
+      assertInterval(merged.intervalSeconds, (await planFor(trx, userId, false)).min_interval_seconds);
+    }
+    if ((host !== row.target_host || merged.intervalSeconds !== before.intervalSeconds) && !row.is_paused) {
+      await assertTargetRate(trx, host, merged.intervalSeconds, row.id);
+    }
+
+    const updated = await trx
+      .updateTable('monitors')
+      .set({
+        name: merged.name,
+        url: url.href,
+        target_host: host,
+        config: configColumn(merged, Object.keys(stored)),
+        secrets_encrypted: secretsColumn(stored),
+        interval_seconds: merged.intervalSeconds,
+        timeout_ms: merged.timeoutMs,
+        failure_threshold: merged.failureThreshold,
+        recovery_threshold: merged.recoveryThreshold,
+        retry_delay_seconds: merged.retryDelaySeconds,
+        reminder_minutes: merged.reminderMinutes,
+        slow_threshold_ms: merged.slowThresholdMs,
+        slow_alerts: merged.slowAlerts,
+        apdex_t_ms: merged.apdexTMs,
+        ssl_warn_days: merged.sslWarnDays,
+        updated_at: sql`now()`,
+      })
+      .where('id', '=', row.id)
+      .returningAll()
+      .executeTakeFirstOrThrow();
+
+    if (
+      checkDefinition({ ...merged, url: url.href }, stored) !==
+      checkDefinition({ ...before, url: row.url ?? '' }, storedBefore)
+    ) {
+      await resetMonitorState(trx, row.id);
+      await recordAudit(trx, {
+        actorId: userId,
+        action: 'monitor.update',
+        targetType: 'monitor',
+        targetId: row.id,
+        requestId,
+      });
+      return toMonitorDto(await findOwned(trx, userId, row.id));
+    }
+    return toMonitorDto(updated);
+  });
+}
+
+/** Idempotent: pausing a paused monitor changes nothing. */
+export async function pauseMonitor(db: Db, userId: string, id: string): Promise<MonitorDto> {
+  return db.transaction().execute(async (trx) => {
+    const row = await findOwned(trx, userId, id, true);
+    if (row.is_paused) return toMonitorDto(row);
+    // claim_id = NULL discards a result that is in flight right now.
+    await trx
+      .updateTable('monitors')
+      .set({ is_paused: true, claim_id: null, updated_at: sql`now()` })
+      .where('id', '=', row.id)
+      .execute();
+    await trx
+      .insertInto('monitor_pauses')
+      .values({ monitor_id: row.id, paused_at: sql`now()` })
+      .execute();
+    return toMonitorDto(await findOwned(trx, userId, row.id));
+  });
+}
+
+/** Idempotent. Resuming closes the pause, resets state and checks now. */
+export async function resumeMonitor(db: Db, userId: string, id: string): Promise<MonitorDto> {
+  return db.transaction().execute(async (trx) => {
+    const row = await findOwned(trx, userId, id, true);
+    if (!row.is_paused) return toMonitorDto(row);
+    if (row.target_host) await assertTargetRate(trx, row.target_host, row.interval_seconds, row.id);
+    await trx
+      .updateTable('monitors')
+      .set({ is_paused: false, updated_at: sql`now()` })
+      .where('id', '=', row.id)
+      .execute();
+    await trx
+      .updateTable('monitor_pauses')
+      .set({ resumed_at: sql`now()` })
+      .where('monitor_id', '=', row.id)
+      .where('resumed_at', 'is', null)
+      .execute();
+    await resetMonitorState(trx, row.id);
+    return toMonitorDto(await findOwned(trx, userId, row.id));
+  });
+}
+
+export async function deleteMonitor(db: Db, userId: string, id: string, requestId: string | null): Promise<void> {
+  if (!isUuid(id)) throw notFound();
+  await db.transaction().execute(async (trx) => {
+    const deleted = await trx
+      .deleteFrom('monitors')
+      .where('id', '=', id)
+      .where('user_id', '=', userId)
+      .returning(['id', 'target_host'])
+      .executeTakeFirst();
+    if (!deleted) throw notFound();
+    await recordAudit(trx, {
+      actorId: userId,
+      action: 'monitor.delete',
+      targetType: 'monitor',
+      targetId: id,
+      requestId,
+      details: { host: deleted.target_host },
+    });
+  });
+}
