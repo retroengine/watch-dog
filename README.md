@@ -28,7 +28,8 @@ PostgreSQL 17 is the source of truth, the check queue and the alert outbox
 Prerequisites: Node.js 24, pnpm (via `corepack enable`), Docker with Compose, Git.
 
 ```bash
-cp .env.example .env          # safe development defaults
+cp .env.example .env          # safe development defaults, then set BETTER_AUTH_SECRET:
+openssl rand -base64 32       # paste the output after BETTER_AUTH_SECRET= in .env
 docker compose up -d          # PostgreSQL :5432 and Mailpit (inbox at http://localhost:8025)
 docker compose ps             # both should be "healthy"
 pnpm install
@@ -38,7 +39,8 @@ curl -s localhost:3000/api/health   # {"status":"ok"}
 curl -s localhost:3000/api/ready    # {"status":"ready"} once the database answers
 ```
 
-Open http://localhost:5173.
+Open http://localhost:5173. Account emails (verification, password reset) land in Mailpit at
+http://localhost:8025. To make yourself an admin: `pnpm --filter @watchdog/api make-admin you@example.in`.
 
 ## Testing
 
