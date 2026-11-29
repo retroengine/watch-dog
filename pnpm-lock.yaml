@@ -315,6 +315,22 @@ importers:
       '@watchdog/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      kysely:
+        specifier: ^0.29.9
+        version: 0.29.9
+      pino:
+        specifier: ^10.4.0
+        version: 10.4.0
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@watchdog/mock-target':
+        specifier: workspace:*
+        version: link:../../tools/mock-target
+      pino-pretty:
+        specifier: ^13.2.0
+        version: 13.2.0
 
   packages/core:
     dependencies:
@@ -324,6 +340,9 @@ importers:
       '@watchdog/shared':
         specifier: workspace:*
         version: link:../shared
+      kysely:
+        specifier: ^0.29.9
+        version: 0.29.9
       nodemailer:
         specifier: ^10.6.0
         version: 10.6.0

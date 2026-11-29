@@ -12,6 +12,7 @@
   "dependencies": {
     "@watchdog/db": "workspace:*",
     "@watchdog/shared": "workspace:*",
+    "kysely": "^0.29.9",
     "nodemailer": "^10.6.0"
   },
   "devDependencies": {
