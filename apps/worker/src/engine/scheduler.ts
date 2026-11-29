@@ -1,0 +1,66 @@
+import { setTimeout as sleep } from 'node:timers/promises';
+import { applyResult } from './apply-result';
+import { claimDueMonitors } from './claim';
+import { runHttpCheck } from './run-check';
+import type { ClaimedMonitor, EngineDeps } from './types';
+
+const MAX_CLAIM = 50;
+
+/**
+ * Checks and records one claimed monitor. Never throws: probe failures are results, and database errors
+ * are logged (the lease brings the monitor back).
+ */
+export async function checkAndRecord(deps: EngineDeps, monitor: ClaimedMonitor): Promise<void> {
+  try {
+    deps.stats.scheduleLagMs.push(Date.now() - new Date(monitor.due_at).getTime());
+    if (deps.stats.scheduleLagMs.length > 1000) deps.stats.scheduleLagMs.shift();
+    const outcome = await runHttpCheck(deps, monitor);
+    if (await applyResult(deps, monitor, outcome)) deps.stats.checks++;
+  } catch (err) {
+    deps.logger.error({ err, monitorId: monitor.id }, 'check pipeline failed');
+  }
+}
+
+/** Claims one batch that fits the free concurrency and processes it fully. For tests and the loop. */
+export async function runOnce(deps: EngineDeps): Promise<number> {
+  const claimed = await claimDueMonitors(deps.db, Math.min(deps.limiter.available, MAX_CLAIM), deps.leaseSeconds);
+  await Promise.all(claimed.map((m) => deps.limiter.run(() => checkAndRecord(deps, m))));
+  return claimed.length;
+}
+
+async function sleepUnlessAborted(ms: number, signal: AbortSignal): Promise<void> {
+  try {
+    await sleep(ms, undefined, { signal });
+  } catch {
+    // aborted: the loop condition ends it
+  }
+}
+
+/**
+ * The engine loop (section M5 step 3): claim what fits the free concurrency, run each check in the
+ * background, sleep a second when nothing more is due. On abort, stop claiming and let running checks
+ * finish (up to 35 s).
+ */
+export async function runScheduler(deps: EngineDeps, signal: AbortSignal): Promise<void> {
+  const inFlight = new Set<Promise<void>>();
+  while (!signal.aborted) {
+    const free = Math.min(deps.limiter.available, MAX_CLAIM);
+    let claimed: ClaimedMonitor[] = [];
+    if (free > 0) {
+      try {
+        claimed = await claimDueMonitors(deps.db, free, deps.leaseSeconds);
+      } catch (err) {
+        deps.logger.error({ err }, 'claim failed; backing off');
+        await sleepUnlessAborted(5000, signal);
+        continue;
+      }
+    }
+    for (const monitor of claimed) {
+      const task = deps.limiter.run(() => checkAndRecord(deps, monitor));
+      inFlight.add(task);
+      void task.finally(() => inFlight.delete(task));
+    }
+    if (claimed.length < free) await sleepUnlessAborted(1000, signal); // nothing else is due yet
+  }
+  await Promise.race([Promise.allSettled([...inFlight]), sleep(35_000)]);
+}
