@@ -49,3 +49,12 @@ worker opens them, in memory, while building the request.
 - Easier: one probe, one place for SSRF rules, one network policy (the worker's egress) to lock down.
 - Harder: "Test now" is asynchronous; the UI polls (M9). A worker outage means test runs wait, not fail.
 - Watch: queue-to-start time when the engine is busy (M14); runs share the engine's concurrency (M5).
+
+Hardening after the M4 security review: secret values echoed back by a target are masked in stored
+results, and a finished run keeps no sealed secrets; a user may have at most 3 runs queued or running,
+queued runs expire after 2 minutes, and the runner's pool refills as each run finishes, so a slow target
+can't hold up other users; test runs share the per-host rate with scheduled checks (decision 0006).
+
+Known limits, accepted for now: the per-host cap counts exact hostnames, so `a.victim.example` and
+`b.victim.example` each get their own allowance, and the cap's error reveals roughly how often other users
+check a host. Keying it on the resolved IP or registrable domain belongs in the engine later.
