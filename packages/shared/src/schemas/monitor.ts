@@ -168,18 +168,46 @@ export type MonitorDto = {
 
 export type TestRunStatus = 'queued' | 'running' | 'done' | 'error';
 
-export type TestRunResult =
-  | {
-      ok: true;
-      statusCode: number;
-      timings: Record<string, number | null>;
-      tls: Record<string, unknown> | null;
-      redirects: { url: string; statusCode: number }[];
-      finalUrl: string;
-      bodyPreview: string;
-      truncated: boolean;
-    }
-  | { ok: false; reason: FailureReason; message: string; timings: Record<string, number | null> };
+/** A test run's outcome: what the probe saw, and how the monitor's rules judged it. */
+export type TestRunResult = {
+  ok: boolean;
+  reason: FailureReason | null;
+  message: string | null;
+  statusCode: number | null;
+  timings: Record<string, number | null>;
+  tls: Record<string, unknown> | null;
+  redirects: { url: string; statusCode: number }[];
+  finalUrl: string | null;
+  bodyPreview: string | null;
+  truncated: boolean;
+  assertions: { name: string; ok: boolean; message: string }[];
+};
+
+export type CheckDto = {
+  checkedAt: string;
+  ok: boolean;
+  slow: boolean;
+  failureReason: FailureReason | null;
+  statusCode: number | null;
+  totalMs: number | null;
+  dnsMs: number | null;
+  connectMs: number | null;
+  tlsMs: number | null;
+  serverMs: number | null;
+  downloadMs: number | null;
+  responseBytes: number | null;
+  redirectCount: number | null;
+  tlsVersion: string | null;
+  errorMessage: string | null;
+  region: string;
+};
+
+export const ListChecksQuery = z
+  .object({
+    cursor: z.string().max(200).optional(),
+    limit: z.coerce.number().int().min(1).max(200).default(50),
+  })
+  .strict();
 
 export type TestRunDto = {
   id: string;
