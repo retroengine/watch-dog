@@ -1,0 +1,239 @@
+import { randomUUID } from 'node:crypto';
+import { parseKeyRing, resetMonitorState } from '@watchdog/core';
+import { createDb, type Db } from '@watchdog/db';
+import { createTestDatabase, type TestDatabase } from '@watchdog/db/testing';
+import { startMockTarget, type MockTarget } from '@watchdog/mock-target';
+import { MAX_BODY_BYTES, type ProbeDeps } from '@watchdog/probe';
+import { sql } from 'kysely';
+import pino from 'pino';
+import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vitest';
+import { ensurePartitions } from '../jobs/partitions';
+import { runExclusive } from '../jobs/cron';
+import { applyResult } from './apply-result';
+import { claimDueMonitors } from './claim';
+import { HostLimiter, Limiter } from './limiter';
+import { runHttpCheck } from './run-check';
+import { runOnce } from './scheduler';
+import { newStats, type EngineDeps } from './types';
+
+let testDb: TestDatabase;
+let db: Db;
+let db2: Db;
+let target: MockTarget;
+let userId: string;
+
+const probe: ProbeDeps = {
+  resolver: { resolve4: () => Promise.reject(new Error('no dns')), resolve6: () => Promise.resolve([]) },
+  policy: { allowPrivateTargets: true, allowAnyPort: true, blockedHosts: new Set() },
+  userAgent: 'WatchdogBot/test',
+  maxBodyBytes: MAX_BODY_BYTES,
+};
+
+function engine(over: Partial<EngineDeps> = {}): EngineDeps {
+  return {
+    db,
+    keys: parseKeyRing(`t:${Buffer.alloc(32, 1).toString('base64')}`, 't'),
+    probe,
+    limiter: new Limiter(20),
+    hostLimiter: new HostLimiter(2),
+    logger: pino({ level: 'silent' }),
+    region: 'test',
+    stats: newStats(),
+    ...over,
+  };
+}
+
+beforeAll(async () => {
+  testDb = await createTestDatabase(inject('templateDatabaseUrl'));
+  db = createDb(testDb.url).db;
+  db2 = createDb(testDb.url).db;
+  target = await startMockTarget({ httpsPorts: false });
+  userId = randomUUID();
+  await sql`INSERT INTO "user" (id, name, email, "emailVerified") VALUES (${userId}, 'E', ${`${userId}@test.example`}, true)`.execute(
+    db,
+  );
+});
+afterAll(async () => {
+  await target.close();
+  await db.destroy();
+  await db2.destroy();
+  await testDb.drop();
+});
+// Each test owns the monitors it creates; start from none so batches don't mix.
+beforeEach(async () => {
+  await db.deleteFrom('monitors').execute();
+});
+
+async function insertMonitor(over: Record<string, unknown> = {}): Promise<{ id: string; dueAt: Date }> {
+  const id = randomUUID();
+  const dueAt = new Date(Date.now() - 1000);
+  await db
+    .insertInto('monitors')
+    .values({
+      id,
+      user_id: userId,
+      name: 'engine',
+      type: 'http',
+      url: target.url('/ok'),
+      target_host: '127.0.0.1',
+      config: JSON.stringify({}),
+      interval_seconds: 300,
+      next_check_at: dueAt,
+      ...over,
+    })
+    .execute();
+  return { id, dueAt };
+}
+
+const checksOf = (id: string) => db.selectFrom('checks').selectAll().where('monitor_id', '=', id).execute();
+
+describe('engine', () => {
+  it('checks a due monitor once, records timings, and schedules due time plus interval', async () => {
+    const { id, dueAt } = await insertMonitor();
+    const deps = engine();
+    expect(await runOnce(deps)).toBe(1);
+    expect(await runOnce(deps)).toBe(0);
+
+    const rows = await checksOf(id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ ok: true, status_code: 200, region: 'test', failure_reason: null });
+    expect(rows[0]!.total_ms).toBeGreaterThanOrEqual(0);
+    expect(rows[0]!.connect_ms).not.toBeNull();
+
+    const m = await db.selectFrom('monitors').selectAll().where('id', '=', id).executeTakeFirstOrThrow();
+    expect(m.next_check_at.getTime()).toBe(dueAt.getTime() + 300_000);
+    expect(m.claim_id).toBeNull();
+    expect(m.last_check_summary).toMatchObject({ ok: true, statusCode: 200 });
+  });
+
+  it('never gives the same monitor to two engines claiming in parallel, over 50 rounds', async () => {
+    const ids = (await Promise.all(Array.from({ length: 60 }, () => insertMonitor()))).map((m) => m.id);
+    for (let round = 0; round < 50; round++) {
+      await db
+        .updateTable('monitors')
+        .set({ next_check_at: sql`now() - interval '1 second'`, claim_id: null })
+        .execute();
+      const [a, b] = await Promise.all([claimDueMonitors(db, 40), claimDueMonitors(db2, 40)]);
+      const aIds = new Set(a.map((m) => m.id));
+      expect(b.filter((m) => aIds.has(m.id))).toEqual([]);
+      expect(new Set([...aIds, ...b.map((m) => m.id)]).size).toBe(ids.length);
+    }
+  });
+
+  it('makes a claimed monitor due again after the lease, and discards the late result of the old claim', async () => {
+    const { id } = await insertMonitor();
+    const deps = engine();
+    const [first] = await claimDueMonitors(db, 10, 1);
+    expect(first?.id).toBe(id);
+    expect(await claimDueMonitors(db, 10, 1)).toEqual([]); // leased
+
+    let second: Awaited<ReturnType<typeof claimDueMonitors>> = [];
+    const deadline = performance.now() + 5000;
+    while (second.length === 0) {
+      if (performance.now() > deadline) throw new Error('lease never expired');
+      await new Promise((r) => setTimeout(r, 50));
+      second = await claimDueMonitors(db, 10, 120);
+    }
+    expect(second[0]!.claim_id).not.toBe(first!.claim_id);
+
+    const outcome = await runHttpCheck(deps, first!);
+    expect(await applyResult(deps, first!, outcome)).toBe(false);
+    expect(deps.stats.staleResults).toBe(1);
+    expect(await checksOf(id)).toEqual([]);
+  });
+
+  it('discards the result when the monitor is edited between claim and apply', async () => {
+    const { id } = await insertMonitor();
+    const deps = engine();
+    const [claimed] = await claimDueMonitors(db, 10);
+    const outcome = await runHttpCheck(deps, claimed!);
+    await resetMonitorState(db, id); // what PATCH does for a change to URL, rules, interval or timeout
+    expect(await applyResult(deps, claimed!, outcome)).toBe(false);
+    expect(await checksOf(id)).toEqual([]);
+  });
+
+  it('never claims paused or suspended monitors', async () => {
+    await insertMonitor({ is_paused: true });
+    await insertMonitor({ suspended_reason: 'admin' });
+    const active = await insertMonitor();
+    expect((await claimDueMonitors(db, 10)).map((m) => m.id)).toEqual([active.id]);
+  });
+
+  it('never has more than two requests in flight to one host', async () => {
+    for (let i = 0; i < 5; i++) await insertMonitor({ url: target.url('/slow/1000'), timeout_ms: 10_000 });
+    target.resetPeakInFlight();
+    expect(await runOnce(engine())).toBe(5);
+    expect(target.peakInFlight()).toBe(2);
+  });
+
+  it('falls back from HEAD to GET on 405 and remembers it', async () => {
+    const { id } = await insertMonitor({ url: target.url('/no-head'), config: JSON.stringify({ method: 'HEAD' }) });
+    const before = target.requests().length;
+    await runOnce(engine());
+    expect(target.requests().slice(before)).toEqual(['HEAD /no-head', 'GET /no-head']);
+    expect((await checksOf(id))[0]).toMatchObject({ ok: true, status_code: 200 });
+    const m = await db.selectFrom('monitors').select('config').where('id', '=', id).executeTakeFirstOrThrow();
+    expect(m.config).toMatchObject({ method: 'HEAD', headFallback: true });
+
+    await db
+      .updateTable('monitors')
+      .set({ next_check_at: sql`now() - interval '1 second'` })
+      .where('id', '=', id)
+      .execute();
+    const mid = target.requests().length;
+    await runOnce(engine());
+    expect(target.requests().slice(mid)).toEqual(['GET /no-head']);
+  });
+
+  it('records a failing check with its reason and message', async () => {
+    const { id } = await insertMonitor({ url: target.url('/status/503') });
+    await runOnce(engine());
+    expect((await checksOf(id))[0]).toMatchObject({
+      ok: false,
+      failure_reason: 'status',
+      status_code: 503,
+      error_message: 'Expected 2xx, got 503.',
+    });
+  });
+});
+
+describe('partitions job', () => {
+  const futurePartitions = () =>
+    sql<{ n: number }>`
+      SELECT count(*)::int AS n FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
+      WHERE i.inhparent = 'checks'::regclass
+        AND c.relname BETWEEN 'checks_' || to_char((now() AT TIME ZONE 'UTC')::date, 'YYYYMMDD')
+                          AND 'checks_' || to_char((now() AT TIME ZONE 'UTC')::date + 7, 'YYYYMMDD')
+    `.execute(db);
+
+  it('creates today plus seven days and is safe to run twice', async () => {
+    for (let d = 3; d <= 7; d++) {
+      const name = `checks_${new Date(Date.now() + d * 86_400_000).toISOString().slice(0, 10).replaceAll('-', '')}`;
+      await sql.raw(`DROP TABLE IF EXISTS ${name}`).execute(db);
+    }
+    expect((await futurePartitions()).rows[0]!.n).toBe(3);
+    await ensurePartitions(db);
+    await ensurePartitions(db);
+    expect((await futurePartitions()).rows[0]!.n).toBe(8);
+  });
+
+  it('lets only one worker run a job: a second one skips while the first holds the lock', async () => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    let entered: () => void = () => {};
+    const inside = new Promise<void>((r) => {
+      entered = r;
+    });
+    const first = runExclusive(db, 'partitions', async () => {
+      entered();
+      await held;
+    });
+    await inside;
+    expect(await runExclusive(db2, 'partitions', async () => {})).toBe(false);
+    release();
+    expect(await first).toBe(true);
+    expect(await runExclusive(db2, 'partitions', async () => {})).toBe(true);
+  });
+});

@@ -2,12 +2,13 @@ import {
   createMonitor,
   deleteMonitor,
   getMonitor,
+  listChecks,
   listMonitors,
   pauseMonitor,
   resumeMonitor,
   updateMonitor,
 } from '@watchdog/core';
-import { CreateMonitor, UpdateMonitor } from '@watchdog/shared';
+import { CreateMonitor, ListChecksQuery, UpdateMonitor } from '@watchdog/shared';
 import { Router } from 'express';
 import type { AppDeps } from '../app';
 import { currentUser } from '../middleware/require-user';
@@ -48,6 +49,11 @@ export function monitorsRouter(deps: AppDeps): Router {
 
   router.post('/monitors/:id/resume', async (req, res) => {
     res.json(await resumeMonitor(deps.db, currentUser(req).id, req.params.id));
+  });
+
+  router.get('/monitors/:id/checks', async (req, res) => {
+    const page = parse(ListChecksQuery, req.query);
+    res.json(await listChecks(deps.db, currentUser(req).id, req.params.id, page));
   });
 
   return router;
