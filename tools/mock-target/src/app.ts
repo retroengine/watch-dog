@@ -1,5 +1,6 @@
 import { gzipSync } from 'node:zlib';
 import express, { type Request, type Response } from 'express';
+import { providerRoutes, type ProviderState } from './providers';
 
 export type MockState = {
   /** Requests being handled right now, and the most at once since the last reset. */
@@ -8,6 +9,8 @@ export type MockState = {
   secondOrigin: () => string;
   sites: Map<string, boolean>;
   flakyCounters: Map<string, number>;
+  /** Fake alert providers (section 14.3). */
+  providers: ProviderState;
 };
 
 const JSON_FIXTURES: Record<string, string> = {
@@ -30,7 +33,7 @@ const member = gzipSync(Buffer.alloc(1024 * 1024), { level: 9 });
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** The fake websites of section 14.3. Fake alert providers arrive with M7. */
+/** The fake websites and fake alert providers of section 14.3. */
 export function createMockApp(state: MockState) {
   const app = express();
   app.disable('x-powered-by');
@@ -40,6 +43,8 @@ export function createMockApp(state: MockState) {
     res.on('close', () => state.inFlight.now--);
     next();
   });
+  // Before the JSON parser: fake providers keep the raw body, so signatures can be verified.
+  app.use(providerRoutes(state.providers));
   app.use(express.json());
 
   app.get('/ok', (_req, res) => {
