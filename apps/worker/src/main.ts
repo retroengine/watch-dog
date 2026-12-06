@@ -1,6 +1,7 @@
 import {
   assertKeyRingAllowedIn,
   buildTargetPolicy,
+  createSmtpMailer,
   MAX_CHECKS_PER_MINUTE_PER_HOST,
   parseKeyRing,
 } from '@watchdog/core';
@@ -18,6 +19,8 @@ import { loadEnv } from './env';
 import { schedule } from './jobs/cron';
 import { ensurePartitions } from './jobs/partitions';
 import { remindersJob } from './jobs/reminders';
+import { createNotifier } from './notifier/notifier';
+import { startTelegramLinker } from './notifier/telegram-linker';
 
 const env = loadEnv(process.env);
 const logger = pino({ level: env.LOG_LEVEL, serializers: { err: serializeError } });
@@ -83,7 +86,33 @@ if (env.WORKER_ROLES.includes('jobs')) {
   const reminders = schedule('* * * * *', 'reminders', { db, logger }, remindersJob);
   running.push({ stop: async () => partitions.stop() }, { stop: async () => reminders.stop() });
 }
-// The notifier role arrives in M7.
+if (env.WORKER_ROLES.includes('notifier')) {
+  const telegram = env.TELEGRAM_BOT_TOKEN ? { apiBase: env.TELEGRAM_API_BASE, token: env.TELEGRAM_BOT_TOKEN } : null;
+  // Every request to a provider or a user's webhook goes through the probe's guard (section M7 step 4).
+  const notifier = createNotifier({
+    db,
+    keys,
+    logger,
+    appUrl: env.APP_URL,
+    signingSecret: env.SIGNING_SECRET,
+    senders: {
+      probe,
+      mailer: createSmtpMailer({
+        smtpUrl: env.SMTP_URL,
+        fromAccount: env.EMAIL_FROM_ALERTS,
+        fromAlerts: env.EMAIL_FROM_ALERTS,
+      }),
+      telegram,
+      fakeProvidersUrl: env.FAKE_PROVIDERS_URL,
+    },
+  });
+  running.push(notifier.start(env.DATABASE_URL));
+  if (telegram) {
+    running.push(startTelegramLinker({ db, databaseUrl: env.DATABASE_URL, keys, probe, logger, telegram }));
+  } else {
+    logger.warn('TELEGRAM_BOT_TOKEN is empty: Telegram alerts and linking are off');
+  }
+}
 
 let stopping = false;
 function stop(signal: string) {
