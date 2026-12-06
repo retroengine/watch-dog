@@ -49,6 +49,16 @@ export async function queueTestRun(
 export type StoredChannelTestInput = { channelId: string };
 
 /**
+ * Tests per channel. A test sends a real message to an address the user typed, so without a cap "Send test"
+ * would let anyone mail or POST to anyone from our servers. Unverified email gets the tightest cap: it is
+ * the one a stranger's address can be put in.
+ */
+export const CHANNEL_TEST_LIMITS = {
+  unverifiedEmail: { max: 3, window: '24 hours', message: 'You can send 3 confirmation emails a day to one address.' },
+  other: { max: 5, window: '1 hour', message: 'You can test a channel 5 times an hour.' },
+} as const;
+
+/**
  * A channel test (section M7 step 9): the notifier sends a test message through the channel and, if the
  * provider accepts it, marks the channel verified (email is verified by the link in the test instead).
  */
@@ -60,18 +70,40 @@ export async function queueChannelTest(
   if (!isUuid(channelId)) throw new AppError('NOT_FOUND', 'Channel not found');
   const channel = await db
     .selectFrom('alert_channels')
-    .select('id')
+    .select(['id', 'type', 'verified_at'])
     .where('id', '=', channelId)
     .where('user_id', '=', userId)
     .executeTakeFirst();
   if (!channel) throw new AppError('NOT_FOUND', 'Channel not found');
+  const limit =
+    channel.type === 'email' && channel.verified_at === null
+      ? CHANNEL_TEST_LIMITS.unverifiedEmail
+      : CHANNEL_TEST_LIMITS.other;
   const id = randomUUID();
   const stored: StoredChannelTestInput = { channelId };
-  await insertQueued(db, userId, id, 'channel', stored);
+  await insertQueued(db, userId, id, 'channel', stored, async (trx) => {
+    // Runs under the profile lock, so parallel requests can't all squeeze under the cap.
+    const { count } = await trx
+      .selectFrom('test_runs')
+      .select((eb) => eb.fn.countAll<number>().as('count'))
+      .where('user_id', '=', userId)
+      .where('kind', '=', 'channel')
+      .where(sql<boolean>`input->>'channelId' = ${channelId}`)
+      .where('created_at', '>', sql<Date>`now() - ${limit.window}::interval`)
+      .executeTakeFirstOrThrow();
+    if (count >= limit.max) throw new AppError('RATE_LIMITED', limit.message);
+  });
   return { id, status: 'queued' };
 }
 
-async function insertQueued(db: Db, userId: string, id: string, kind: 'monitor' | 'channel', input: unknown) {
+async function insertQueued(
+  db: Db,
+  userId: string,
+  id: string,
+  kind: 'monitor' | 'channel',
+  input: unknown,
+  check?: (trx: Db) => Promise<void>,
+) {
   // Count-then-insert is safe only under the profile row lock (section 16.5): parallel requests queue.
   await ensureProfile(db, userId);
   await db.transaction().execute(async (trx) => {
@@ -85,6 +117,7 @@ async function insertQueued(db: Db, userId: string, id: string, kind: 'monitor' 
     if (count >= MAX_ACTIVE_TEST_RUNS) {
       throw new AppError('RATE_LIMITED', `Wait for your other ${count} tests to finish first.`);
     }
+    await check?.(trx);
     await trx
       .insertInto('test_runs')
       .values({ id, user_id: userId, kind, input: JSON.stringify(input) })

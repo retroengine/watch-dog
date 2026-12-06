@@ -1,9 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import { enqueueAlert, openChannelConfig, signLink } from '@watchdog/core';
 import { sql } from 'kysely';
 import request, { type Agent } from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createSignedInAgent } from '../test/sign-in';
-import { APP_URL, createTestApp, OWN_DOMAIN, TEST_SIGNING_SECRET, type TestApp } from '../test/test-app';
+import { APP_URL, buildApp, createTestApp, OWN_DOMAIN, TEST_SIGNING_SECRET, type TestApp } from '../test/test-app';
 
 let t: TestApp;
 beforeAll(async () => {
@@ -283,5 +284,71 @@ describe('signed links', () => {
       (c: { id: string }) => c.id === channel.body.id,
     );
     expect(after.verifiedAt).not.toBeNull();
+  });
+  it('refuses a feedback token at /channels/verify, and a verify link for anything but an email channel', async () => {
+    const { agent } = await user();
+    const email = await createChannel(agent, { type: 'email', label: 'Team inbox', address: 'team-2@test.example' });
+    const discord = await createChannel(agent, { type: 'discord', label: 'Ops', webhookUrl: DISCORD });
+    for (const token of [
+      signLink(TEST_SIGNING_SECRET, 'feedback', email.body.id), // right channel, wrong purpose
+      signLink(TEST_SIGNING_SECRET, 'verify_channel', discord.body.id), // Discord is verified by a test, not a link
+    ]) {
+      const res = await request(t.app).post('/api/v1/channels/verify').set('origin', APP_URL).send({ token });
+      expect(res.status).toBe(422);
+      expect(res.body.error.code).toBe('LINK_CODE_EXPIRED');
+    }
+    const items = (await agent.get('/api/v1/channels')).body.items as Array<{ id: string; verifiedAt: string | null }>;
+    for (const id of [email.body.id, discord.body.id]) expect(items.find((c) => c.id === id)?.verifiedAt).toBeNull();
+  });
+
+  it('limits signed-link requests per IP address, so tokens can’t be guessed at speed', async () => {
+    const limited = buildApp(t.testDb.url, undefined, { linkRateLimitPerMinute: 3 });
+    const forged = signLink('another-secret-of-sufficient-length-here', 'feedback', randomUUID());
+    try {
+      const statuses: number[] = [];
+      for (let i = 0; i < 4; i++) {
+        statuses.push((await request(limited.app).get('/api/v1/alerts/feedback').query({ token: forged })).status);
+      }
+      expect(statuses).toEqual([422, 422, 422, 429]);
+    } finally {
+      await limited.destroy();
+    }
+  });
+});
+
+describe('channel tests from the API', () => {
+  const testChannel = (agent: Agent, channelId: string) =>
+    post(agent, '/api/v1/test-runs', { kind: 'channel', channelId });
+  /** The worker would finish these; finishing them here keeps the active-runs cap out of the way. */
+  const finishAll = (userId: string) =>
+    t.db.updateTable('test_runs').set({ status: 'done' }).where('user_id', '=', userId).execute();
+
+  it('sends at most 3 confirmation emails a day to one unconfirmed address', async () => {
+    const { agent, userId } = await user();
+    const email = await createChannel(agent, { type: 'email', label: 'Team inbox', address: 'team-3@test.example' });
+    for (let i = 0; i < 3; i++) {
+      expect((await testChannel(agent, email.body.id)).status).toBe(202);
+      await finishAll(userId);
+    }
+    const fourth = await testChannel(agent, email.body.id);
+    expect(fourth.status).toBe(429);
+    expect(fourth.body.error).toMatchObject({
+      code: 'RATE_LIMITED',
+      message: 'You can send 3 confirmation emails a day to one address.',
+    });
+  });
+
+  it('tests any other channel at most 5 times an hour, counted per channel', async () => {
+    const { agent, userId } = await user();
+    const first = await createChannel(agent, { type: 'discord', label: 'Ops', webhookUrl: DISCORD });
+    const second = await createChannel(agent, { type: 'slack', label: 'Team', webhookUrl: SLACK });
+    for (let i = 0; i < 5; i++) {
+      expect((await testChannel(agent, first.body.id)).status).toBe(202);
+      await finishAll(userId);
+    }
+    const sixth = await testChannel(agent, first.body.id);
+    expect(sixth.status).toBe(429);
+    expect(sixth.body.error.message).toBe('You can test a channel 5 times an hour.');
+    expect((await testChannel(agent, second.body.id)).status).toBe(202);
   });
 });

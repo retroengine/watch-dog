@@ -49,14 +49,23 @@ export type BuiltApp = {
 export function buildApp(
   databaseUrl: string,
   logger: Logger = silentLogger,
-  options: { rateLimitPerMinute?: number; allowPrivateTargets?: boolean } = {},
+  options: { rateLimitPerMinute?: number; linkRateLimitPerMinute?: number; allowPrivateTargets?: boolean } = {},
 ): BuiltApp {
   const env = testEnv(databaseUrl, options.allowPrivateTargets ? { ALLOW_PRIVATE_TARGETS: 'true' } : {});
   const { keys, targetPolicy } = buildSecurity(env, [OWN_DOMAIN]);
   const { db, pool } = createDb(databaseUrl);
   const mailer = createMemoryMailer();
   const auth = createAuth({ pool, db, env, mailer, logger });
-  const app = createApp({ db, env, logger, auth, keys, targetPolicy, rateLimitPerMinute: options.rateLimitPerMinute });
+  const app = createApp({
+    db,
+    env,
+    logger,
+    auth,
+    keys,
+    targetPolicy,
+    rateLimitPerMinute: options.rateLimitPerMinute,
+    linkRateLimitPerMinute: options.linkRateLimitPerMinute,
+  });
   return { app, db, auth, keys, sent: mailer.sent, destroy: () => db.destroy() };
 }
 

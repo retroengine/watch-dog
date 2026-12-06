@@ -31,6 +31,8 @@ export type AppDeps = {
   targetPolicy: TargetPolicy;
   /** Per-user requests per minute on /api/v1 (default 300); tests lower it. */
   rateLimitPerMinute?: number;
+  /** Per-IP requests per minute on the signed-link endpoints (default 30). */
+  linkRateLimitPerMinute?: number;
 };
 
 /** Builds the app from its dependencies. Never reads process.env or opens connections (main.ts does). */
