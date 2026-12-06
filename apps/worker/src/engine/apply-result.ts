@@ -1,4 +1,23 @@
-import { nextCheckAt } from '@watchdog/core';
+import {
+  causeAt,
+  certificateStep,
+  countsTowardThresholds,
+  downWasSent,
+  enqueueAlert,
+  isInMaintenance,
+  MONITOR_EVENTS_CHANNEL,
+  nextCheckAt,
+  notifyAlerts,
+  openIncident,
+  resolveIncident,
+  slowStep,
+  transition,
+  type AlertPayload,
+  type MonitorState,
+  type MonitorStatus,
+  type Settings,
+} from '@watchdog/core';
+import type { FailureReason } from '@watchdog/shared';
 import { sql } from 'kysely';
 import type { CheckOutcome, ClaimedMonitor, EngineDeps } from './types';
 
@@ -56,16 +75,53 @@ function summarize(outcome: CheckOutcome) {
   };
 }
 
+type LockedMonitor = ClaimedMonitor;
+
+const stateOf = (m: LockedMonitor): MonitorState => ({
+  status: m.status as MonitorStatus,
+  consecutiveFailures: m.consecutive_failures,
+  consecutiveSuccesses: m.consecutive_successes,
+  firstFailureAt: m.first_failure_at,
+  firstSuccessAt: m.first_success_at,
+});
+
+const settingsOf = (m: LockedMonitor): Settings => ({
+  failureThreshold: m.failure_threshold,
+  recoveryThreshold: m.recovery_threshold,
+  retryDelaySeconds: m.retry_delay_seconds,
+  intervalSeconds: m.interval_seconds,
+});
+
+/** The check as the alert payload states it: never secrets (messages were redacted in run-check). */
+function checkFacts(outcome: CheckOutcome): NonNullable<AlertPayload['check']> {
+  const { result: r, verdict: v } = outcome;
+  return {
+    at: outcome.startedAt.toISOString(),
+    ok: v.ok,
+    reason: v.ok ? null : v.reason,
+    message: v.ok ? null : v.message,
+    statusCode: r.ok ? r.statusCode : null,
+    totalMs: ms(r.timings.totalMs),
+  };
+}
+
 /**
- * The only writer of check rows and monitor state (section M5 step 7). Runs after the probe, in a short
- * transaction. If claim_id no longer matches (edited, paused or re-claimed meanwhile) the result is stale
- * and discarded. Returns whether the result was applied. M6 adds the state machine here.
+ * The only writer of check rows and monitor state (sections M5 step 7 and M6 step 2). Runs after the
+ * probe, in one short transaction that commits all of this or none of it (guarantee 4):
+ *
+ * lock the claimed monitor → record the check → decide (transition, certificate, slow) → act (open or
+ * resolve the incident, write alerts to the outbox) → save the monitor → announce (NOTIFY, delivered
+ * only at commit, so listeners never hear about a change that rolled back).
+ *
+ * If claim_id no longer matches (edited, paused or re-claimed meanwhile) the result is stale and is
+ * discarded, so it can't open an incident either (guarantee 5). Returns whether the result was applied.
  */
 export async function applyResult(deps: EngineDeps, claim: ClaimedMonitor, outcome: CheckOutcome): Promise<boolean> {
   return deps.db.transaction().execute(async (trx) => {
+    // Lock.
     const m = await trx
       .selectFrom('monitors')
-      .select(['id', 'interval_seconds'])
+      .selectAll()
       .where('id', '=', claim.id)
       .where('claim_id', '=', claim.claim_id)
       .forUpdate()
@@ -74,26 +130,131 @@ export async function applyResult(deps: EngineDeps, claim: ClaimedMonitor, outco
       deps.stats.staleResults++;
       return false;
     }
+    const monitor = { ...m, due_at: claim.due_at };
+
+    // Record.
     await trx
       .insertInto('checks')
       .values(toCheckRow(m.id, outcome, deps.region))
       .execute();
 
-    const tls = outcome.result.ok ? outcome.result.tls : null;
+    // Decide.
+    const { verdict, result } = outcome;
     const now = new Date();
+    const counts = countsTowardThresholds(
+      verdict.ok ? { ok: true } : { ok: false, reason: verdict.reason },
+      deps.health.isHealthy(),
+    );
+    const t = transition(stateOf(monitor), { ok: verdict.ok, at: outcome.startedAt, counts }, settingsOf(monitor));
+    const tls = result.ok ? result.tls : null;
+    const cert = certificateStep({
+      validTo: tls ? new Date(tls.validTo) : null,
+      now,
+      warnDays: m.ssl_warn_days,
+      alertedDays: m.ssl_alerted_days,
+    });
+    const slow = slowStep(
+      { consecutiveSlow: m.consecutive_slow, degraded: m.degraded },
+      { ok: verdict.ok, slow: verdict.ok && verdict.slow },
+      m.slow_alerts,
+    );
+
+    // Act.
+    const facts = { monitor: { id: m.id, name: m.name, url: m.url }, check: checkFacts(outcome) };
+    const alert = (kind: 'down' | 'recovered' | 'ssl_expiring' | 'slow', incidentId: string | null, extra = {}) =>
+      enqueueAlert(trx, { kind, userId: m.user_id, monitorId: m.id, incidentId, payload: { ...facts, ...extra } });
+    let incidentId = m.current_incident_id;
+    let alerted = false;
+
+    if (t.event === 'opened') {
+      const silenced = await (deps.isInMaintenance ?? isInMaintenance)(trx, m, outcome.startedAt);
+      const reason: FailureReason = verdict.ok ? 'unknown' : verdict.reason;
+      const cause = await causeAt(trx, m.id, t.incidentStartedAt, reason);
+      incidentId = await openIncident(trx, m, {
+        startedAt: t.incidentStartedAt,
+        confirmedAt: outcome.startedAt,
+        cause,
+        lastError: verdict.ok ? null : verdict.message.slice(0, 500),
+        snapshot: outcome.snapshot,
+        inMaintenance: silenced,
+      });
+      // In maintenance: the incident is recorded but nobody is paged, and so never told it recovered.
+      if (!silenced) {
+        alerted = await alert('down', incidentId, {
+          incident: {
+            id: incidentId,
+            startedAt: t.incidentStartedAt.toISOString(),
+            confirmedAt: outcome.startedAt.toISOString(),
+            resolvedAt: null,
+            cause,
+          },
+        });
+      }
+    }
+    if (t.event === 'resolved' && incidentId) {
+      const resolved = await resolveIncident(trx, incidentId, t.resolvedAt);
+      // Only recover what was announced (guarantee 6).
+      if (resolved && (await downWasSent(trx, incidentId))) {
+        const sent = await alert('recovered', incidentId, {
+          incident: {
+            id: incidentId,
+            startedAt: resolved.started_at.toISOString(),
+            confirmedAt: resolved.confirmed_at.toISOString(),
+            resolvedAt: resolved.resolved_at?.toISOString() ?? null,
+            cause: resolved.cause as FailureReason,
+          },
+        });
+        alerted ||= sent;
+      }
+      incidentId = null;
+    }
+    if (cert.alert && tls) {
+      const sent = await alert('ssl_expiring', null, {
+        certificate: { daysLeft: cert.alert.daysLeft, threshold: cert.alert.threshold, validTo: tls.validTo },
+      });
+      alerted ||= sent;
+    }
+    if (slow.alert) alerted = (await alert('slow', null)) || alerted;
+
+    // Save.
+    const statusChanged = t.next.status !== m.status;
     await trx
       .updateTable('monitors')
       .set({
+        status: t.next.status,
+        consecutive_failures: t.next.consecutiveFailures,
+        consecutive_successes: t.next.consecutiveSuccesses,
+        first_failure_at: t.next.firstFailureAt,
+        first_success_at: t.next.firstSuccessAt,
+        current_incident_id: incidentId,
+        last_status_change_at: statusChanged ? now : m.last_status_change_at,
         last_checked_at: outcome.startedAt,
         last_check_summary: JSON.stringify(summarize(outcome)),
         ...(tls ? { ssl_info: JSON.stringify(tls), ssl_expires_at: new Date(tls.validTo) } : {}),
+        ssl_alerted_days: cert.alertedDays,
+        consecutive_slow: slow.consecutiveSlow,
+        degraded: slow.degraded,
         ...(outcome.learnedHeadFallback ? { config: sql`jsonb_set(config, '{headFallback}', 'true')` } : {}),
-        next_check_at: nextCheckAt(claim.due_at, now, m.interval_seconds, 'interval', deps.random),
+        next_check_at: nextCheckAt(claim.due_at, now, t.nextCheck.delaySeconds, t.nextCheck.mode, deps.random),
         claim_id: null,
         updated_at: now,
       })
       .where('id', '=', m.id)
       .execute();
+
+    // Announce: both are delivered only if this transaction commits.
+    if (statusChanged || slow.changed) {
+      const event = {
+        userId: m.user_id,
+        monitorId: m.id,
+        status: t.next.status,
+        degraded: slow.degraded,
+        incidentId,
+        at: now.toISOString(),
+      };
+      await sql`SELECT pg_notify(${MONITOR_EVENTS_CHANNEL}, ${JSON.stringify(event)})`.execute(trx);
+    }
+    if (alerted) await notifyAlerts(trx);
     return true;
   });
 }

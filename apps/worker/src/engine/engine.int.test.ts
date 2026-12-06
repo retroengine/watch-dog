@@ -15,7 +15,7 @@ import { HostRateLimiter } from './host-rate';
 import { HostLimiter, Limiter } from './limiter';
 import { runHttpCheck } from './run-check';
 import { runOnce, runScheduler } from './scheduler';
-import { newStats, type EngineDeps } from './types';
+import { ALWAYS_HEALTHY, newStats, type EngineDeps } from './types';
 
 let testDb: TestDatabase;
 let db: Db;
@@ -41,6 +41,7 @@ function engine(over: Partial<EngineDeps> = {}): EngineDeps {
     logger: pino({ level: 'silent' }),
     region: 'test',
     stats: newStats(),
+    health: ALWAYS_HEALTHY,
     ...over,
   };
 }
