@@ -1,4 +1,5 @@
 import { createHmac, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
+import net, { type AddressInfo } from 'node:net';
 import {
   createMemoryMailer,
   displayFor,
@@ -15,7 +16,7 @@ import { createTestDatabase, type TestDatabase } from '@watchdog/db/testing';
 import { startMockTarget, type InboxEntry, type MockTarget } from '@watchdog/mock-target';
 import { MAX_BODY_BYTES, type ProbeDeps } from '@watchdog/probe';
 import { sql } from 'kysely';
-import pino from 'pino';
+import pino, { type Logger } from 'pino';
 import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vitest';
 import { createNotifier } from './notifier';
 
@@ -34,22 +35,63 @@ const probe: ProbeDeps = {
   maxBodyBytes: MAX_BODY_BYTES,
 };
 
-function notifier(over: { maxPerHour?: number } = {}) {
+const BOT_TOKEN = '123456:test-token-abcdefghij';
+
+type NotifierOptions = {
+  maxPerHour?: number;
+  probe?: ProbeDeps;
+  logger?: Logger;
+  timeoutMs?: number;
+  telegramApiBase?: string;
+};
+
+function notifier(over: NotifierOptions = {}) {
   return createNotifier({
     db,
     keys,
-    logger: pino({ level: 'silent' }),
+    logger: over.logger ?? pino({ level: 'silent' }),
     appUrl: APP,
     signingSecret: SIGNING_SECRET,
     random: () => 0.5, // no jitter
     senders: {
-      probe,
+      probe: over.probe ?? probe,
       mailer,
-      telegram: { apiBase: target.url('/fake/telegram'), token: '123456:test-token-abcdefghij' },
+      telegram: { apiBase: over.telegramApiBase ?? target.url('/fake/telegram'), token: BOT_TOKEN },
       fakeProvidersUrl: target.url('/fake'),
+      ...(over.timeoutMs !== undefined && { timeoutMs: over.timeoutMs }),
     },
-    ...over,
+    ...(over.maxPerHour !== undefined && { maxPerHour: over.maxPerHour }),
   });
+}
+
+/** The production policy, with a resolver that says hook.test is 127.0.0.1 (DNS rebinding, in effect). */
+const strictProbe: ProbeDeps = {
+  ...probe,
+  resolver: {
+    resolve4: (host) => (host === 'hook.test' ? Promise.resolve(['127.0.0.1']) : Promise.reject(new Error('no dns'))),
+    resolve6: () => Promise.resolve([]),
+  },
+  policy: { allowPrivateTargets: false, allowAnyPort: true, blockedHosts: new Set() },
+};
+
+/** A port nothing listens on, so a connection there is refused. */
+async function closedPort(): Promise<number> {
+  const server = net.createServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  return port;
+}
+
+/** Polls until `check` returns a value, or fails after `timeoutMs`. */
+async function until<T>(check: () => Promise<T | undefined>, timeoutMs = 5000): Promise<T> {
+  const deadline = performance.now() + timeoutMs;
+  for (;;) {
+    const value = await check();
+    if (value !== undefined) return value;
+    if (performance.now() > deadline) throw new Error(`until timed out after ${timeoutMs} ms`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 }
 
 beforeAll(async () => {
@@ -184,6 +226,18 @@ const inboxFor = (config: ChannelConfig): InboxEntry[] =>
     if (config.type === 'webhook') return config.url.endsWith(`/fake/webhook${e.path}`);
     return false;
   });
+
+async function queueTest(userId: string, channelId: string): Promise<string> {
+  const row = await db
+    .insertInto('test_runs')
+    .values({ user_id: userId, kind: 'channel', input: JSON.stringify({ channelId }) })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return row.id;
+}
+const run = (id: string) => db.selectFrom('test_runs').selectAll().where('id', '=', id).executeTakeFirstOrThrow();
+const channel = (id: string) =>
+  db.selectFrom('alert_channels').selectAll().where('id', '=', id).executeTakeFirstOrThrow();
 
 /** Section 11.7's verification example, as a receiver would run it. */
 function verifyWatchdogSignature(rawBody: string, headers: Record<string, string>, secret: string): boolean {
@@ -459,18 +513,6 @@ describe('notifier', () => {
 });
 
 describe('channel tests', () => {
-  async function queueTest(userId: string, channelId: string): Promise<string> {
-    const row = await db
-      .insertInto('test_runs')
-      .values({ user_id: userId, kind: 'channel', input: JSON.stringify({ channelId }) })
-      .returning('id')
-      .executeTakeFirstOrThrow();
-    return row.id;
-  }
-  const run = (id: string) => db.selectFrom('test_runs').selectAll().where('id', '=', id).executeTakeFirstOrThrow();
-  const channel = (id: string) =>
-    db.selectFrom('alert_channels').selectAll().where('id', '=', id).executeTakeFirstOrThrow();
-
   it('verifies a Discord channel when its test message is accepted', async () => {
     const user = await newUser();
     const config = configFor('discord');
@@ -479,7 +521,9 @@ describe('channel tests', () => {
     expect(await notifier().runChannelTestsOnce()).toBe(1);
     expect(await run(id)).toMatchObject({ status: 'done', result: { ok: true, message: 'Test message delivered.' } });
     expect((await channel(channelId)).verified_at).not.toBeNull();
-    expect((inboxFor(config)[0]!.body as { content: string }).content).toContain('[TEST] Watchdog alerts work here');
+    expect((inboxFor(config)[0]!.body as { content: string }).content).toContain(
+      '\\[TEST\\] Watchdog alerts work here',
+    ); // escaped markdown, shown as [TEST]
   });
 
   it('leaves a channel unverified when the provider refuses the test', async () => {
@@ -513,5 +557,94 @@ describe('channel tests', () => {
     await notifier().runChannelTestsOnce();
     expect(await run(id)).toMatchObject({ result: { ok: false, message: 'The channel no longer exists.' } });
     expect(inboxFor(config)).toHaveLength(0);
+  });
+});
+
+describe('notifier safety', () => {
+  const hookConfig = (): ChannelConfig => ({
+    type: 'webhook',
+    url: `http://hook.test:${target.httpPort}/fake/webhook/${randomUUID().slice(0, 8)}`,
+    secret: `whsec_${'y'.repeat(32)}`,
+  });
+
+  it('never posts an alert to a webhook whose name resolves to a private address, and never retries it', async () => {
+    const user = await newUser();
+    const monitor = await newMonitor(user.id);
+    const channelId = await addChannel(user.id, hookConfig(), [monitor]);
+    await alert(user.id, monitor);
+    const before = target.connectionCount();
+
+    await notifier({ probe: strictProbe }).runOnce();
+
+    const [d] = await deliveries(channelId);
+    expect(d).toMatchObject({ status: 'failed', attempts: 1 });
+    expect(d!.last_error).toContain('private or reserved address');
+    expect(target.connectionCount()).toBe(before);
+  });
+
+  it('fails a channel test to a private address and leaves the channel unverified', async () => {
+    const user = await newUser();
+    const channelId = await addChannel(user.id, hookConfig(), [], false);
+    const id = await queueTest(user.id, channelId);
+    const before = target.connectionCount();
+
+    await notifier({ probe: strictProbe }).runChannelTestsOnce();
+
+    expect(await run(id)).toMatchObject({ status: 'done', result: { ok: false } });
+    expect((await channel(channelId)).verified_at).toBeNull();
+    expect(target.connectionCount()).toBe(before);
+  });
+
+  it('never puts the bot token in a delivery error, a channel error, a test result or a log line', async () => {
+    const lines: string[] = [];
+    const logger = pino({ level: 'trace' }, { write: (line: string) => void lines.push(line) });
+    const user = await newUser();
+    const monitor = await newMonitor(user.id);
+    const channelId = await addChannel(user.id, configFor('telegram'), [monitor]);
+    await alert(user.id, monitor);
+
+    // Refused connection, then a timeout, then a provider error: each failure path the token's URL can reach.
+    const refused = `http://127.0.0.1:${await closedPort()}/fake/telegram`;
+    await notifier({ logger, telegramApiBase: refused }).runOnce();
+    target.setProvider('telegram', { mode: 'hang', times: 1 });
+    await makeDue(channelId);
+    await notifier({ logger, timeoutMs: 300 }).runOnce();
+    target.setProvider('telegram', { mode: '500', times: 1 });
+    await makeDue(channelId);
+    await notifier({ logger }).runOnce();
+    const testId = await queueTest(user.id, channelId);
+    await notifier({ logger, telegramApiBase: refused }).runChannelTestsOnce();
+
+    const [d] = await deliveries(channelId);
+    expect(d!.attempts).toBe(3);
+    expect(d!.last_error).toBeTruthy();
+    const stored = JSON.stringify([await deliveries(channelId), await channel(channelId), await run(testId)]);
+    const secretPart = BOT_TOKEN.split(':')[1]!;
+    expect(stored).not.toContain(secretPart);
+    expect(lines.join('\n')).not.toContain(secretPart);
+  });
+
+  it('keeps delivering to other channels while one webhook hangs', async () => {
+    const slow = await newUser();
+    const slowMonitor = await newMonitor(slow.id);
+    const hook = configFor('webhook');
+    const hookId = await addChannel(slow.id, hook, [slowMonitor]);
+    target.setProvider('webhook', { mode: 'hang', times: 1 });
+    const loop = notifier({ timeoutMs: 3000 }).start(testDb.url, { pollMs: 50 });
+    try {
+      await alert(slow.id, slowMonitor);
+      await until(async () => (inboxFor(hook).length > 0 ? true : undefined)); // the webhook is hanging now
+
+      const user = await newUser();
+      const monitor = await newMonitor(user.id);
+      const discordId = await addChannel(user.id, configFor('discord'), [monitor]);
+      await alert(user.id, monitor);
+
+      // Well inside the webhook's 3 s timeout: the Discord alert didn't wait behind it.
+      await until(async () => ((await deliveries(discordId))[0]?.status === 'sent' ? true : undefined), 2000);
+      expect((await deliveries(hookId))[0]?.status).toBe('sending');
+    } finally {
+      await loop.stop();
+    }
   });
 });

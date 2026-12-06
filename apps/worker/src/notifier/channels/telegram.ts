@@ -25,7 +25,7 @@ export const sendTelegram: Sender<TelegramConfig> = async (out, config, deps) =>
   const res = await postJson(
     `${deps.telegram.apiBase}/bot${deps.telegram.token}/sendMessage`,
     { chat_id: config.chatId, text: toTelegramText(out.message), disable_web_page_preview: true },
-    { timeoutMs: providerTimeoutMs },
+    { timeoutMs: providerTimeoutMs(deps) },
     deps.probe,
   );
   if (!res.ok) return fromProbeFailure(res);

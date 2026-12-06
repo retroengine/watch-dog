@@ -9,5 +9,5 @@ export const sendSlack: Sender<SlackConfig> = async (out, config, deps) => {
   const url = deps.fakeProvidersUrl
     ? `${deps.fakeProvidersUrl}/slack${new URL(config.webhookUrl).pathname}`
     : config.webhookUrl;
-  return fromResponse(await postJson(url, toSlack(out.message), { timeoutMs: providerTimeoutMs }, deps.probe));
+  return fromResponse(await postJson(url, toSlack(out.message), { timeoutMs: providerTimeoutMs(deps) }, deps.probe));
 };

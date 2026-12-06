@@ -19,7 +19,7 @@ export const sendWebhook: Sender<WebhookConfig> = async (out, config, deps) => {
     config.url,
     out.webhook,
     {
-      timeoutMs: providerTimeoutMs,
+      timeoutMs: providerTimeoutMs(deps),
       headers: (raw) => ({
         'x-watchdog-event': out.webhook.event,
         'x-watchdog-delivery': out.webhook.deliveryId,

@@ -66,6 +66,8 @@ const EnvSchema = z
       refuse('SIGNING_SECRET', 'The development placeholder is not allowed in production');
     }
     if (e.FAKE_PROVIDERS_URL) refuse('FAKE_PROVIDERS_URL', 'Must not be set in production');
+    // Links in alerts (feedback, channel verification) are built from APP_URL and carry signed tokens.
+    if (new URL(e.APP_URL).protocol !== 'https:') refuse('APP_URL', 'Must be https:// in production');
     if (new URL(e.TELEGRAM_API_BASE).protocol !== 'https:')
       refuse('TELEGRAM_API_BASE', 'Must be https:// in production');
   });

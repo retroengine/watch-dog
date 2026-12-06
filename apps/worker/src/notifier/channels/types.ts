@@ -26,6 +26,8 @@ export type SenderDeps = {
   telegram: { apiBase: string; token: string } | null;
   /** Development and tests only: Discord and Slack go to this base (the mock target) instead of the real hosts. */
   fakeProvidersUrl?: string;
+  /** How long a provider gets to answer; 10 seconds unless a test needs it shorter. */
+  timeoutMs?: number;
 };
 
 /** The structured event a webhook receives (section 11.7); other channels get the rendered message. */
@@ -36,7 +38,7 @@ export type Outgoing = { message: AlertMessage; webhook: WebhookEvent };
 export type Sender<C> = (out: Outgoing, config: C, deps: SenderDeps) => Promise<SendResult>;
 
 const PROVIDER_TIMEOUT_MS = 10_000;
-export const providerTimeoutMs = PROVIDER_TIMEOUT_MS;
+export const providerTimeoutMs = (deps: SenderDeps): number => deps.timeoutMs ?? PROVIDER_TIMEOUT_MS;
 
 /** A guarded request that never got an answer. Blocked targets are final: retrying can't fix them. */
 export function fromProbeFailure(res: Extract<ProbeResult, { ok: false }>): SendResult {

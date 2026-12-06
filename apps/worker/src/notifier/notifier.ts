@@ -41,6 +41,10 @@ export const SUMMARY_FROM = 3;
 /** Final failures in a row after which a channel is marked broken (guarantee 11). */
 export const BROKEN_AFTER = 3;
 const BATCH = 50;
+/** Deliveries one channel may take from one claim, so one busy channel can't fill a batch. */
+const PER_CHANNEL = 20;
+/** Channels delivered at once by one notifier. */
+const PARALLEL_CHANNELS = 20;
 const LEASE = '60 seconds';
 
 type Claimed = { id: string; attempts: number };
@@ -75,18 +79,35 @@ const WEBHOOK_EVENTS: Record<AlertKind, string> = {
 export function createNotifier(deps: NotifierDeps) {
   const maxPerHour = deps.maxPerHour ?? 30;
   const random = deps.random ?? Math.random;
-  const channels = new Limiter(10);
+  const pool = new Limiter(PARALLEL_CHANNELS);
+  /** Channels this notifier is sending to right now; never claimed again until they finish. */
+  const busy = new Set<string>();
 
-  /** The plan's claim (step 2): due rows, plus rows whose sender died mid-send (lease expired). */
+  /**
+   * The plan's claim (step 2): due rows, plus rows whose sender died mid-send (lease expired), at most
+   * PER_CHANNEL per channel and none for channels already in flight here. The due conditions are repeated
+   * on the locked rows: if another notifier claimed a row after this statement's snapshot, re-checking the
+   * locked row's latest version drops it instead of claiming it twice.
+   */
   async function claim(): Promise<Claimed[]> {
     const { rows } = await sql<Claimed>`
-      WITH due AS (
-        SELECT id FROM alert_deliveries
-        WHERE (status = 'pending' AND next_attempt_at <= now())
-           OR (status = 'sending' AND locked_until < now())
-        ORDER BY next_attempt_at
+      WITH ranked AS (
+        SELECT id, next_attempt_at,
+               row_number() OVER (PARTITION BY channel_id ORDER BY next_attempt_at, id) AS rn
+        FROM alert_deliveries
+        WHERE ((status = 'pending' AND next_attempt_at <= now())
+            OR (status = 'sending' AND locked_until < now()))
+          AND NOT (channel_id = ANY(${[...busy]}::uuid[]))
+      ),
+      due AS (
+        SELECT a.id FROM alert_deliveries a
+        JOIN ranked r ON r.id = a.id
+        WHERE r.rn <= ${PER_CHANNEL}
+          AND ((a.status = 'pending' AND a.next_attempt_at <= now())
+            OR (a.status = 'sending' AND a.locked_until < now()))
+        ORDER BY r.next_attempt_at
         LIMIT ${BATCH}
-        FOR UPDATE SKIP LOCKED
+        FOR UPDATE OF a SKIP LOCKED
       )
       UPDATE alert_deliveries AS d
       SET status = 'sending', locked_until = now() + ${LEASE}::interval, attempts = d.attempts + 1
@@ -308,7 +329,24 @@ export function createNotifier(deps: NotifierDeps) {
     return rows[0]?.n ?? 0;
   }
 
-  async function deliverChannel(channelId: string, list: Delivery[]): Promise<void> {
+  /**
+   * Renews the lease on deliveries we are about to send and returns the ids still ours. A delivery that
+   * waited past its lease may have been claimed by another notifier; sending it here too would duplicate it.
+   */
+  async function renewLease(list: readonly Delivery[]): Promise<Set<string>> {
+    if (list.length === 0) return new Set();
+    const { rows } = await sql<{ id: string }>`
+      UPDATE alert_deliveries AS d SET locked_until = now() + ${LEASE}::interval
+      WHERE ${fenced(list)}
+      RETURNING d.id
+    `.execute(deps.db);
+    return new Set(rows.map((r) => r.id));
+  }
+
+  async function deliverChannel(channelId: string, claimed: Delivery[]): Promise<void> {
+    const owned = await renewLease(claimed);
+    const list = claimed.filter((d) => owned.has(d.id));
+    if (list.length === 0) return;
     const channel = list[0]!.channel;
     if (!channel.enabled) return markSkipped(list, 'The channel is disabled');
     if (!channel.verified) return markSkipped(list, 'The channel is not verified');
@@ -331,21 +369,30 @@ export function createNotifier(deps: NotifierDeps) {
 
     const messages = messagesFor(live, config.type);
     let allowance = maxPerHour - (await sentLastHour(channelId));
-    for (const m of messages) {
+    for (const [index, m] of messages.entries()) {
       if (allowance <= 0) {
         await markSkipped(m.deliveries, `Over the limit of ${maxPerHour} messages per hour for this channel`);
         continue;
       }
+      const remaining = messages.slice(index).flatMap((x) => x.deliveries);
+      const stillOurs = await renewLease(remaining);
+      const deliveries = m.deliveries.filter((d) => stillOurs.has(d.id));
+      if (deliveries.length === 0) continue;
       allowance--;
-      const result = await sendTo(config, m.out, deps.senders);
-      await record(channelId, m.deliveries, result);
+      const result = await sendTo(config, { ...m.out }, deps.senders);
+      if (!result.ok) {
+        // The channel is failing: the rest of this pass gets the same outcome without being sent, so a dead
+        // or hanging endpoint costs one timeout per pass, and the failure is one strike, not one per message.
+        const rest = messages.slice(index + 1).flatMap((x) => x.deliveries.filter((d) => stillOurs.has(d.id)));
+        await record(channelId, [...deliveries, ...rest], result);
+        return;
+      }
+      await record(channelId, deliveries, result);
     }
   }
 
-  /** Claims one batch and delivers it. Returns how many deliveries it claimed. */
-  async function runOnce(): Promise<number> {
-    const claimed = await claim();
-    if (claimed.length === 0) return 0;
+  /** Loads a claim and groups it by channel; deliveries that can't be loaded are failed at once. */
+  async function prepare(claimed: Claimed[]): Promise<Map<string, Delivery[]>> {
     const loaded = await load(claimed);
     // A delivery whose channel or event vanished, or whose channel isn't the event owner's, is never sent.
     const missing = claimed.filter((c) => !loaded.some((d) => d.id === c.id));
@@ -357,23 +404,34 @@ export function createNotifier(deps: NotifierDeps) {
     }
     const byChannel = new Map<string, Delivery[]>();
     for (const d of loaded) byChannel.set(d.channelId, [...(byChannel.get(d.channelId) ?? []), d]);
-    // Channels in parallel, each channel's messages in order. One failing channel never stops the others.
-    await Promise.all(
-      [...byChannel].map(([channelId, list]) =>
-        channels.run(() =>
-          deliverChannel(channelId, list).catch((err: unknown) =>
-            deps.logger.error({ err, channelId }, 'delivering to a channel failed'),
-          ),
-        ),
-      ),
-    );
+    return byChannel;
+  }
+
+  /** Delivers one channel's share in the pool; one failing channel never stops the others. */
+  function startChannel(channelId: string, list: Delivery[]): Promise<void> {
+    busy.add(channelId);
+    return pool
+      .run(() => deliverChannel(channelId, list))
+      .catch((err: unknown) => deps.logger.error({ err, channelId }, 'delivering to a channel failed'))
+      .finally(() => busy.delete(channelId));
+  }
+
+  /** Claims one batch and delivers all of it before returning. For tests; the loop uses pump(). */
+  async function runOnce(): Promise<number> {
+    const claimed = await claim();
+    if (claimed.length === 0) return 0;
+    await Promise.all([...(await prepare(claimed))].map(([channelId, list]) => startChannel(channelId, list)));
     return claimed.length;
   }
 
   // Channel tests (step 9): the same adapters, a test message, and verification on success.
 
-  async function runChannelTestsOnce(limit = 5): Promise<number> {
-    const { rows } = await sql<{ id: string; user_id: string; input: unknown }>`
+  type ClaimedTest = { id: string; user_id: string; input: unknown };
+  const testPool = new Limiter(5);
+
+  async function claimTests(limit: number): Promise<ClaimedTest[]> {
+    if (limit <= 0) return [];
+    const { rows } = await sql<ClaimedTest>`
       UPDATE test_runs SET status = 'running', started_at = now()
       WHERE id IN (
         SELECT id FROM test_runs WHERE status = 'queued' AND kind = 'channel'
@@ -382,8 +440,14 @@ export function createNotifier(deps: NotifierDeps) {
       )
       RETURNING id, user_id, input
     `.execute(deps.db);
-    await Promise.all(rows.map((run) => testChannel(run)));
-    return rows.length;
+    return rows;
+  }
+
+  /** Claims queued channel tests and runs them all before returning. For tests; the loop uses pump(). */
+  async function runChannelTestsOnce(limit = 5): Promise<number> {
+    const runs = await claimTests(limit);
+    await Promise.all(runs.map((run) => testChannel(run)));
+    return runs.length;
   }
 
   async function testChannel(run: { id: string; user_id: string; input: unknown }): Promise<void> {
@@ -449,43 +513,67 @@ export function createNotifier(deps: NotifierDeps) {
   // The loop: wake on NOTIFY, poll every few seconds anyway (NOTIFY only wakes; rows are the truth).
 
   let stopped = false;
-  let running = false;
+  let pumping = false;
   let again = false;
+  const inFlight = new Set<Promise<void>>();
 
-  async function drain(): Promise<void> {
+  /**
+   * Claims while there are free channel slots, without waiting for earlier channels to finish: a slow
+   * channel holds one slot, never the next claim. Each finished channel pumps again (like the test runner).
+   */
+  async function pump(): Promise<void> {
     if (stopped) return;
-    if (running) {
+    if (pumping) {
       again = true;
       return;
     }
-    running = true;
+    pumping = true;
     try {
       do {
         again = false;
-        await runChannelTestsOnce();
-        while (!stopped && (await runOnce()) === BATCH) {
-          // A full batch: there may be more right away.
+        // Channel tests run in their own small pool, so a hanging test endpoint never holds up alerts.
+        for (const run of await claimTests(testPool.available)) {
+          const task: Promise<void> = testPool
+            .run(() => testChannel(run))
+            .finally(() => {
+              inFlight.delete(task);
+              void pump();
+            });
+          inFlight.add(task);
+        }
+        while (!stopped && pool.available > 0) {
+          const claimed = await claim();
+          if (claimed.length === 0) break;
+          for (const [channelId, list] of await prepare(claimed)) {
+            const task: Promise<void> = startChannel(channelId, list).finally(() => {
+              inFlight.delete(task);
+              void pump();
+            });
+            inFlight.add(task);
+          }
         }
       } while (again && !stopped);
     } catch (err) {
       deps.logger.error({ err }, 'notifier pass failed');
     } finally {
-      running = false;
+      pumping = false;
     }
   }
 
   function start(databaseUrl: string, options: { pollMs?: number } = {}) {
-    const listener = listen(databaseUrl, [ALERTS_CHANNEL, TEST_RUNS_CHANNEL], () => void drain(), deps.logger, {
-      onConnected: () => void drain(),
+    const listener = listen(databaseUrl, [ALERTS_CHANNEL, TEST_RUNS_CHANNEL], () => void pump(), deps.logger, {
+      onConnected: () => void pump(),
     });
-    const poll = setInterval(() => void drain(), options.pollMs ?? 5000);
-    void drain();
+    const poll = setInterval(() => void pump(), options.pollMs ?? 5000);
+    void pump();
     return {
+      /** Stops claiming and waits for channels in flight; unsent rows are picked up after their lease. */
       stop: async () => {
         stopped = true;
         clearInterval(poll);
         await listener.stop();
-        while (running) await new Promise((resolve) => setTimeout(resolve, 50));
+        while (pumping) await new Promise((resolve) => setTimeout(resolve, 50));
+        await Promise.allSettled([...inFlight]);
       },
     };
   }
