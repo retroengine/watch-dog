@@ -1,5 +1,6 @@
 import { startMockTarget, type MockTarget } from '@watchdog/mock-target';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { postJson } from './post-json';
 import { expectFailure, expectOk, probe, tableResolver, testDeps } from './test-helpers';
 
 // `internal` stands for a private service on 127.0.0.1 that must never receive a connection.
@@ -146,5 +147,67 @@ describe('SSRF guard', () => {
     const r = expectFailure(await probe(deps, entry.url('/ok')));
     expect(r.reason).toBe('blocked_target');
     expect(entry.connectionCount() - before).toBe(0);
+  });
+});
+
+// The notifier's path to providers and users' webhooks (section M7): the same guard, and no redirects.
+describe('SSRF guard for postJson', () => {
+  const send = (deps: ReturnType<typeof testDeps>, url: string) =>
+    postJson(url, { text: 'hello' }, { timeoutMs: 5000 }, deps);
+
+  it('blocks webhooks pointing at internal addresses before any connection is made', async () => {
+    const { resolver } = tableResolver({ 'evil.test': ['127.0.0.1'], 'mixed.test': ['127.0.0.2', '::1'] });
+    const deps = testDeps(strict, { resolver });
+    const before = internal.connectionCount();
+    for (const url of [
+      `http://127.0.0.1:${port}/headers`,
+      `http://[::ffff:127.0.0.1]:${port}/headers`,
+      `http://2130706433:${port}/headers`,
+      `http://localhost:${port}/headers`,
+      `http://evil.test:${port}/headers`,
+      `http://mixed.test:${port}/headers`,
+      'http://169.254.169.254/latest/meta-data/',
+    ]) {
+      const r = expectFailure(await send(deps, url));
+      expect(r.reason, url).toBe('blocked_target');
+    }
+    expect(internal.connectionCount() - before).toBe(0);
+  });
+
+  it('never follows a redirect, so an allowed webhook can’t bounce the request inward', async () => {
+    const deps = testDeps(strict);
+    const before = internal.connectionCount();
+    for (const status of [301, 302, 303, 307, 308]) {
+      const target = encodeURIComponent(`http://127.0.0.1:${port}/headers`);
+      const r = expectOk(await send(deps, entry.url(`/redirect-to?status=${status}&url=${target}`)));
+      expect(r.statusCode).toBe(status);
+      expect(r.redirects).toEqual([]);
+    }
+    expect(internal.connectionCount() - before).toBe(0);
+  });
+
+  it('sends JSON with the headers computed from the exact body', async () => {
+    const deps = testDeps(strict);
+    let signed = '';
+    const r = expectOk(
+      await postJson(
+        entry.url('/headers'),
+        { b: 1, a: 'x' },
+        {
+          timeoutMs: 5000,
+          headers: (raw) => {
+            signed = raw;
+            return { 'x-signature': `len=${raw.length}`, 'content-type': 'text/plain' };
+          },
+        },
+        deps,
+      ),
+    );
+    const echoed = JSON.parse(r.body.bytes.toString('utf8')) as { method: string; headers: Record<string, string> };
+    expect(signed).toBe('{"b":1,"a":"x"}');
+    expect(echoed.method).toBe('POST');
+    expect(echoed.headers['content-type']).toBe('application/json'); // callers can't change the type
+    expect(echoed.headers['content-length']).toBe(String(signed.length));
+    expect(echoed.headers['x-signature']).toBe(`len=${signed.length}`);
   });
 });
