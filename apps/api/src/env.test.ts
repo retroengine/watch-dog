@@ -1,3 +1,4 @@
+import { DEV_ONLY_SIGNING_SECRET } from '@watchdog/core';
 import { describe, expect, it } from 'vitest';
 import { DEV_ONLY_AUTH_SECRET, loadEnv } from './env';
 
@@ -11,6 +12,7 @@ const valid = {
   BETTER_AUTH_URL: 'http://localhost:5173',
   SMTP_URL: 'smtp://localhost:1025',
   EMAIL_FROM_ACCOUNT: 'Watchdog <account@test.example>',
+  SIGNING_SECRET: 's'.repeat(32),
 };
 
 describe('loadEnv', () => {
@@ -47,6 +49,20 @@ describe('loadEnv', () => {
     expect(() => loadEnv({ ...valid, NODE_ENV: 'production', BETTER_AUTH_SECRET: DEV_ONLY_AUTH_SECRET })).toThrow(
       /BETTER_AUTH_SECRET: The development placeholder is not allowed in production/,
     );
+  });
+
+  it('refuses the .env.example signing secret in production, and a missing one anywhere', () => {
+    const prod = {
+      ...valid,
+      NODE_ENV: 'production',
+      APP_URL: 'https://watchdog.example',
+      BETTER_AUTH_URL: 'https://watchdog.example',
+    };
+    expect(() => loadEnv({ ...prod, SIGNING_SECRET: DEV_ONLY_SIGNING_SECRET })).toThrow(
+      /SIGNING_SECRET: The development placeholder is not allowed in production/,
+    );
+    const { SIGNING_SECRET: _omitted, ...rest } = valid;
+    expect(() => loadEnv(rest)).toThrow(/SIGNING_SECRET/);
   });
 
   it('refuses http:// URLs in production, because session cookies would lose Secure', () => {

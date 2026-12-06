@@ -3,7 +3,8 @@ import type { Db } from '@watchdog/db';
 import {
   AppError,
   type TestRunDto,
-  type TestRunRequestInput,
+  type MonitorTestRunInput,
+  type ChannelTestResult,
   type TestRunResult,
   type TestRunStatus,
 } from '@watchdog/shared';
@@ -15,7 +16,7 @@ import { assertTargetAllowed, type TargetPolicy } from '../targets';
 
 /** What a queued test run stores: the monitor definition with its secret values sealed per header. */
 export type StoredTestRunInput = {
-  monitor: Omit<TestRunRequestInput['monitor'], 'secretHeaders'>;
+  monitor: Omit<MonitorTestRunInput['monitor'], 'secretHeaders'>;
   secretHeaders: StoredSecretHeaders;
 };
 
@@ -31,7 +32,7 @@ export const MAX_ACTIVE_TEST_RUNS = 3;
 export async function queueTestRun(
   deps: { db: Db; keys: KeyRing; targetPolicy: TargetPolicy },
   userId: string,
-  input: TestRunRequestInput,
+  input: MonitorTestRunInput,
 ): Promise<{ id: string; status: 'queued' }> {
   assertTargetAllowed(input.monitor.url, deps.targetPolicy);
   const id = randomUUID();
@@ -40,9 +41,40 @@ export async function queueTestRun(
   for (const h of secretHeaders) sealed[h.name] = sealHeader(deps.keys, `test_run:${id}`, h.name, h.value);
   const stored: StoredTestRunInput = { monitor, secretHeaders: sealed };
 
+  await insertQueued(deps.db, userId, id, 'monitor', stored);
+  return { id, status: 'queued' };
+}
+
+/** What a queued channel test stores. */
+export type StoredChannelTestInput = { channelId: string };
+
+/**
+ * A channel test (section M7 step 9): the notifier sends a test message through the channel and, if the
+ * provider accepts it, marks the channel verified (email is verified by the link in the test instead).
+ */
+export async function queueChannelTest(
+  db: Db,
+  userId: string,
+  channelId: string,
+): Promise<{ id: string; status: 'queued' }> {
+  if (!isUuid(channelId)) throw new AppError('NOT_FOUND', 'Channel not found');
+  const channel = await db
+    .selectFrom('alert_channels')
+    .select('id')
+    .where('id', '=', channelId)
+    .where('user_id', '=', userId)
+    .executeTakeFirst();
+  if (!channel) throw new AppError('NOT_FOUND', 'Channel not found');
+  const id = randomUUID();
+  const stored: StoredChannelTestInput = { channelId };
+  await insertQueued(db, userId, id, 'channel', stored);
+  return { id, status: 'queued' };
+}
+
+async function insertQueued(db: Db, userId: string, id: string, kind: 'monitor' | 'channel', input: unknown) {
   // Count-then-insert is safe only under the profile row lock (section 16.5): parallel requests queue.
-  await ensureProfile(deps.db, userId);
-  await deps.db.transaction().execute(async (trx) => {
+  await ensureProfile(db, userId);
+  await db.transaction().execute(async (trx) => {
     await trx.selectFrom('profiles').select('user_id').where('user_id', '=', userId).forUpdate().execute();
     const { count } = await trx
       .selectFrom('test_runs')
@@ -55,27 +87,28 @@ export async function queueTestRun(
     }
     await trx
       .insertInto('test_runs')
-      .values({ id, user_id: userId, kind: input.kind, input: JSON.stringify(stored) })
+      .values({ id, user_id: userId, kind, input: JSON.stringify(input) })
       .execute();
   });
   // Wakes the worker at once; it also polls, because a notification can be missed.
-  await sql`SELECT pg_notify(${TEST_RUNS_CHANNEL}, ${id})`.execute(deps.db);
-  return { id, status: 'queued' };
+  await sql`SELECT pg_notify(${TEST_RUNS_CHANNEL}, ${id})`.execute(db);
 }
 
 export async function getTestRun(db: Db, userId: string, id: string): Promise<TestRunDto> {
   if (!isUuid(id)) throw new AppError('NOT_FOUND', 'Not found');
   const row = await db
     .selectFrom('test_runs')
-    .select(['id', 'status', 'result', 'created_at', 'finished_at'])
+    .select(['id', 'kind', 'status', 'result', 'created_at', 'finished_at'])
     .where('id', '=', id)
     .where('user_id', '=', userId)
     .executeTakeFirstOrThrow(() => new AppError('NOT_FOUND', 'Not found'));
-  return {
+  const common = {
     id: row.id,
     status: row.status as TestRunStatus,
-    result: (row.result as TestRunResult | null) ?? null,
     createdAt: row.created_at.toISOString(),
     finishedAt: row.finished_at?.toISOString() ?? null,
   };
+  return row.kind === 'channel'
+    ? { ...common, kind: 'channel', result: (row.result as ChannelTestResult | null) ?? null }
+    : { ...common, kind: 'monitor', result: (row.result as TestRunResult | null) ?? null };
 }

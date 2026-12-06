@@ -14,8 +14,10 @@ import { originCheck } from './middleware/origin-check';
 import { userRateLimit } from './middleware/rate-limit';
 import { requestId } from './middleware/request-id';
 import { requireUser } from './middleware/require-user';
+import { channelsRouter } from './routes/channels';
 import { healthRouter } from './routes/health';
 import { incidentsRouter } from './routes/incidents';
+import { linksRouter } from './routes/links';
 import { meRouter } from './routes/me';
 import { monitorsRouter } from './routes/monitors';
 import { testRunsRouter } from './routes/test-runs';
@@ -56,6 +58,8 @@ export function createApp(deps: AppDeps): Express {
   app.use(express.json({ limit: '100kb' }));
 
   app.use('/api', healthRouter(deps));
+  // Signed-link endpoints answer without a session; anything they don't match falls through to the next.
+  app.use('/api/v1', originCheck(deps.env.APP_URL), linksRouter(deps));
   app.use(
     '/api/v1',
     originCheck(deps.env.APP_URL),
@@ -64,6 +68,7 @@ export function createApp(deps: AppDeps): Express {
     meRouter(deps),
     monitorsRouter(deps),
     incidentsRouter(deps),
+    channelsRouter(deps),
     testRunsRouter(deps),
   );
 

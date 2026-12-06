@@ -11,18 +11,32 @@ export type Profile = {
   disabledAt: Date | null;
 };
 
-/** Returns the user's profile, creating it with the defaults on first use (section M3 step 4). */
-export async function ensureProfile(db: Db, userId: string): Promise<Profile> {
-  await db
-    .insertInto('profiles')
-    .values({ user_id: userId })
-    .onConflict((oc) => oc.column('user_id').doNothing())
-    .execute();
-  const row = await db
-    .selectFrom('profiles')
-    .select(['user_id', 'plan_id', 'role', 'timezone', 'disabled_at'])
-    .where('user_id', '=', userId)
-    .executeTakeFirstOrThrow();
+/**
+ * Returns the user's profile, creating it with the defaults on first use (section M3 step 4). `onCreate`
+ * runs in the same transaction as the insert, only for the request that actually created the profile, so
+ * whatever it sets up (the default alert channel) exists exactly once, or not at all.
+ */
+export async function ensureProfile(db: Db, userId: string, onCreate?: (trx: Db) => Promise<void>): Promise<Profile> {
+  const select = () =>
+    db
+      .selectFrom('profiles')
+      .select(['user_id', 'plan_id', 'role', 'timezone', 'disabled_at'])
+      .where('user_id', '=', userId)
+      .executeTakeFirst();
+  let row = await select();
+  if (!row) {
+    await db.transaction().execute(async (trx) => {
+      const inserted = await trx
+        .insertInto('profiles')
+        .values({ user_id: userId })
+        .onConflict((oc) => oc.column('user_id').doNothing())
+        .returning('user_id')
+        .executeTakeFirst();
+      if (inserted && onCreate) await onCreate(trx);
+    });
+    row = await select();
+  }
+  if (!row) throw new AppError('NOT_FOUND', 'Not found');
   return {
     userId: row.user_id,
     planId: row.plan_id,

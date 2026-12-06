@@ -1,3 +1,4 @@
+import { DEV_ONLY_SIGNING_SECRET } from '@watchdog/core';
 import { z } from 'zod';
 
 const optional = z.preprocess((v) => (v === '' ? undefined : v), z.string().optional());
@@ -36,9 +37,26 @@ const EnvSchema = z
       ),
     SMTP_URL: z.url(),
     EMAIL_FROM_ACCOUNT: z.string().min(3),
+    // HMAC key for links in alerts (channel verification, feedback), section M7 step 7.
+    SIGNING_SECRET: z.string().min(32, 'Generate one with: openssl rand -base64 32'),
+    // The bot's @username without the @, for t.me links. Empty: Telegram channels are unavailable.
+    TELEGRAM_BOT_USERNAME: z.preprocess(
+      (v) => (v === '' ? undefined : v),
+      z
+        .string()
+        .regex(/^[A-Za-z0-9_]{5,32}$/)
+        .optional(),
+    ),
   })
   .superRefine((e, ctx) => {
     if (e.NODE_ENV !== 'production') return;
+    if (e.SIGNING_SECRET === DEV_ONLY_SIGNING_SECRET) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SIGNING_SECRET'],
+        message: 'The development placeholder is not allowed in production. Generate one with: openssl rand -base64 32',
+      });
+    }
     if (e.BETTER_AUTH_SECRET === DEV_ONLY_AUTH_SECRET) {
       ctx.addIssue({
         code: 'custom',

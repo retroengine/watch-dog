@@ -3,7 +3,7 @@ import { maskHeaders, parseStoredSecrets } from '../crypto';
 import type { MonitorRow } from './types';
 
 /** The only function that decides what of a monitor leaves the server. Secret values never do. */
-export function toMonitorDto(row: MonitorRow): MonitorDto {
+export function toMonitorDto(row: MonitorRow, channelIds: string[] = []): MonitorDto {
   return {
     id: row.id,
     name: row.name,
@@ -32,7 +32,7 @@ export function toMonitorDto(row: MonitorRow): MonitorDto {
     nextCheckAt: row.next_check_at.toISOString(),
     config: storedConfig(row.config),
     secretHeaders: maskHeaders(parseStoredSecrets(row.secrets_encrypted)),
-    channelIds: [],
+    channelIds,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };

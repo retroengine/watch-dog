@@ -13,10 +13,6 @@ afterAll(() => t.close());
 /** A signed-in user with one monitor, a verified channel and `count` incidents a day apart, newest open. */
 async function userWithIncidents(count: number) {
   const signedIn = await createSignedInAgent(t);
-  const { body: monitor } = await signedIn.agent
-    .post('/api/v1/monitors')
-    .set('origin', APP_URL)
-    .send({ name: 'Shop homepage', type: 'http', url: 'https://shop.example/' });
   const channel = await t.db
     .insertInto('alert_channels')
     .values({
@@ -29,7 +25,10 @@ async function userWithIncidents(count: number) {
     })
     .returning('id')
     .executeTakeFirstOrThrow();
-  await t.db.insertInto('monitor_channels').values({ monitor_id: monitor.id, channel_id: channel.id }).execute();
+  const { body: monitor } = await signedIn.agent
+    .post('/api/v1/monitors')
+    .set('origin', APP_URL)
+    .send({ name: 'Shop homepage', type: 'http', url: 'https://shop.example/', channelIds: [channel.id] });
 
   const ids: string[] = [];
   for (let i = count - 1; i >= 0; i--) {

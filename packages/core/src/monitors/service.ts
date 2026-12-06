@@ -9,6 +9,12 @@ import {
 } from '@watchdog/shared';
 import { sql } from 'kysely';
 import { recordAudit } from '../accounts/audit';
+import {
+  assertOwnedVerifiedChannels,
+  channelIdsByMonitor,
+  defaultChannelIds,
+  replaceMonitorChannels,
+} from '../channels/service';
 import { parseStoredSecrets, sealHeader, type StoredSecretHeaders } from '../crypto';
 import { assertTargetAllowed, hostOf } from '../targets';
 import { storedConfig, toMonitorDto } from './dto';
@@ -18,13 +24,9 @@ import { isUuid, type MonitorDeps, type MonitorRow } from './types';
 
 const notFound = () => new AppError('NOT_FOUND', 'Not found');
 
-/** Alert channels arrive in M7; until then a monitor can't be linked to any. */
-function assertNoChannels(channelIds: readonly string[] | undefined): void {
-  if (channelIds && channelIds.length > 0) {
-    throw new AppError('VALIDATION_FAILED', 'Some fields are invalid', {
-      channelIds: ['Alert channels are not available yet'],
-    });
-  }
+/** A monitor's DTO with the channels that alert for it. */
+async function dtoOf(db: Db, row: MonitorRow): Promise<MonitorDto> {
+  return toMonitorDto(row, (await channelIdsByMonitor(db, [row.id])).get(row.id) ?? []);
 }
 
 function sealAll(deps: MonitorDeps, monitorId: string, headers: readonly { name: string; value: string }[]) {
@@ -48,7 +50,11 @@ export async function listMonitors(db: Db, userId: string): Promise<MonitorDto[]
     .where('user_id', '=', userId)
     .orderBy('created_at')
     .execute();
-  return rows.map(toMonitorDto);
+  const channels = await channelIdsByMonitor(
+    db,
+    rows.map((r) => r.id),
+  );
+  return rows.map((r) => toMonitorDto(r, channels.get(r.id) ?? []));
 }
 
 async function findOwned(db: Db, userId: string, id: string, lock = false): Promise<MonitorRow> {
@@ -59,7 +65,7 @@ async function findOwned(db: Db, userId: string, id: string, lock = false): Prom
 }
 
 export async function getMonitor(db: Db, userId: string, id: string): Promise<MonitorDto> {
-  return toMonitorDto(await findOwned(db, userId, id));
+  return dtoOf(db, await findOwned(db, userId, id));
 }
 
 /**
@@ -74,7 +80,6 @@ export async function createMonitor(
 ): Promise<MonitorDto> {
   const url = assertTargetAllowed(input.url, deps.targetPolicy);
   const host = hostOf(url);
-  assertNoChannels(input.channelIds);
 
   return deps.db.transaction().execute(async (trx) => {
     const plan = await planFor(trx, userId, true);
@@ -124,7 +129,12 @@ export async function createMonitor(
       requestId,
       details: { host },
     });
-    return toMonitorDto(row);
+    // Named channels must be the caller's and verified; none named means every verified channel.
+    let channelIds = input.channelIds;
+    if (channelIds.length > 0) await assertOwnedVerifiedChannels(trx, userId, channelIds);
+    else channelIds = await defaultChannelIds(trx, userId);
+    await replaceMonitorChannels(trx, id, channelIds);
+    return dtoOf(trx, row);
   });
 }
 
@@ -159,11 +169,10 @@ export async function updateMonitor(
   patch: UpdateMonitorInput,
   requestId: string | null,
 ): Promise<MonitorDto> {
-  assertNoChannels(patch.channelIds);
   return deps.db.transaction().execute(async (trx) => {
     const row = await findOwned(trx, userId, id, true);
     const before = rowToInput(row);
-    const { config: configPatch, secretHeaders: secretPatch, channelIds: _channels, ...fields } = patch;
+    const { config: configPatch, secretHeaders: secretPatch, channelIds, ...fields } = patch;
 
     // Validate the merged result with the same schema as create.
     const parsed = CreateMonitor.safeParse({ ...before, ...fields, config: { ...before.config, ...configPatch } });
@@ -240,6 +249,11 @@ export async function updateMonitor(
       .where('id', '=', row.id)
       .returningAll()
       .executeTakeFirstOrThrow();
+    // Choosing other channels changes who is told, not how the monitor is checked: no state reset.
+    if (channelIds !== undefined) {
+      await assertOwnedVerifiedChannels(trx, userId, channelIds);
+      await replaceMonitorChannels(trx, row.id, channelIds);
+    }
 
     if (
       checkDefinition({ ...merged, url: url.href }, stored) !==
@@ -253,9 +267,9 @@ export async function updateMonitor(
         targetId: row.id,
         requestId,
       });
-      return toMonitorDto(await findOwned(trx, userId, row.id));
+      return dtoOf(trx, await findOwned(trx, userId, row.id));
     }
-    return toMonitorDto(updated);
+    return dtoOf(trx, updated);
   });
 }
 
@@ -263,7 +277,7 @@ export async function updateMonitor(
 export async function pauseMonitor(db: Db, userId: string, id: string): Promise<MonitorDto> {
   return db.transaction().execute(async (trx) => {
     const row = await findOwned(trx, userId, id, true);
-    if (row.is_paused) return toMonitorDto(row);
+    if (row.is_paused) return dtoOf(trx, row);
     // claim_id = NULL discards a result that is in flight right now.
     await trx
       .updateTable('monitors')
@@ -274,7 +288,7 @@ export async function pauseMonitor(db: Db, userId: string, id: string): Promise<
       .insertInto('monitor_pauses')
       .values({ monitor_id: row.id, paused_at: sql`now()` })
       .execute();
-    return toMonitorDto(await findOwned(trx, userId, row.id));
+    return dtoOf(trx, await findOwned(trx, userId, row.id));
   });
 }
 
@@ -282,7 +296,7 @@ export async function pauseMonitor(db: Db, userId: string, id: string): Promise<
 export async function resumeMonitor(db: Db, userId: string, id: string): Promise<MonitorDto> {
   return db.transaction().execute(async (trx) => {
     const row = await findOwned(trx, userId, id, true);
-    if (!row.is_paused) return toMonitorDto(row);
+    if (!row.is_paused) return dtoOf(trx, row);
     if (row.target_host) await assertTargetRate(trx, row.target_host, row.interval_seconds, row.id);
     await trx
       .updateTable('monitors')
@@ -296,7 +310,7 @@ export async function resumeMonitor(db: Db, userId: string, id: string): Promise
       .where('resumed_at', 'is', null)
       .execute();
     await resetMonitorState(trx, row.id);
-    return toMonitorDto(await findOwned(trx, userId, row.id));
+    return dtoOf(trx, await findOwned(trx, userId, row.id));
   });
 }
 

@@ -149,7 +149,11 @@ export function keepProvided(parsed: UpdateMonitorInput, raw: unknown): UpdateMo
   return out as UpdateMonitorInput;
 }
 
-export const TestRunRequest = z.object({ kind: z.literal('monitor'), monitor: CreateMonitor }).strict();
+export const MonitorTestRunRequest = z.object({ kind: z.literal('monitor'), monitor: CreateMonitor }).strict();
+export type MonitorTestRunInput = z.infer<typeof MonitorTestRunRequest>;
+/** A channel test (section M7 step 9): the worker sends a test message through the channel. */
+export const ChannelTestRunRequest = z.object({ kind: z.literal('channel'), channelId: z.uuid() }).strict();
+export const TestRunRequest = z.discriminatedUnion('kind', [MonitorTestRunRequest, ChannelTestRunRequest]);
 export type TestRunRequestInput = z.infer<typeof TestRunRequest>;
 
 export type MaskedHeader = { name: string; value: string };
@@ -225,10 +229,12 @@ export const ListChecksQuery = z
   })
   .strict();
 
+/** A channel test's outcome: whether the provider accepted the test message, and why not. */
+export type ChannelTestResult = { ok: boolean; message: string | null };
+
 export type TestRunDto = {
   id: string;
   status: TestRunStatus;
-  result: TestRunResult | null;
   createdAt: string;
   finishedAt: string | null;
-};
+} & ({ kind: 'monitor'; result: TestRunResult | null } | { kind: 'channel'; result: ChannelTestResult | null });
