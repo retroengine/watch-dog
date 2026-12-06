@@ -15,6 +15,7 @@ import { userRateLimit } from './middleware/rate-limit';
 import { requestId } from './middleware/request-id';
 import { requireUser } from './middleware/require-user';
 import { healthRouter } from './routes/health';
+import { incidentsRouter } from './routes/incidents';
 import { meRouter } from './routes/me';
 import { monitorsRouter } from './routes/monitors';
 import { testRunsRouter } from './routes/test-runs';
@@ -62,6 +63,7 @@ export function createApp(deps: AppDeps): Express {
     userRateLimit({ perMinute: deps.rateLimitPerMinute ?? 300 }),
     meRouter(deps),
     monitorsRouter(deps),
+    incidentsRouter(deps),
     testRunsRouter(deps),
   );
 

@@ -1,9 +1,11 @@
 import {
+  buildSnapshot,
   evaluateHttp,
   openHeaders,
   parseStoredSecrets,
   redactSecrets,
   storedConfig,
+  type IncidentSnapshot,
   type Verdict,
 } from '@watchdog/core';
 import { probeHttp, type ProbeRequest, type ProbeResult } from '@watchdog/probe';
@@ -41,6 +43,29 @@ function safeVerdict(
 }
 
 /**
+ * For a failed check, the response details an incident would keep. Built here because only here are the
+ * secret header values in memory, so anything the target echoed back is masked before it is stored.
+ */
+function snapshotOf(result: ProbeResult, verdict: Verdict, secrets: string[]): IncidentSnapshot | null {
+  if (verdict.ok) return null;
+  return buildSnapshot(
+    {
+      reason: verdict.reason,
+      message: verdict.message,
+      statusCode: result.ok ? result.statusCode : null,
+      headers: result.ok ? result.headers : null,
+      body: result.ok ? result.body.bytes : null,
+      bodyTruncated: result.ok ? result.body.truncated : false,
+      remoteAddress: result.ok ? result.remoteAddress : null,
+      finalUrl: result.ok ? result.finalUrl : null,
+      timings: result.timings,
+      tls: result.ok ? result.tls : null,
+    },
+    secrets,
+  );
+}
+
+/**
  * Runs one HTTP check (section M5 step 4). Secret values are decrypted only here, for this request.
  * The probe runs inside a host slot taken without waiting: if the host is busy, the check returns
  * `hostBusy` and the caller gives the claim back, so no global slot is held while queuing for a host.
@@ -64,7 +89,8 @@ export async function runHttpCheck(deps: EngineDeps, m: ClaimedMonitor): Promise
       timings: {},
       redirects: [],
     };
-    return { startedAt, result, verdict: safeVerdict(result, config, null, []), learnedHeadFallback: false };
+    const verdict = safeVerdict(result, config, null, []);
+    return { startedAt, result, verdict, learnedHeadFallback: false, snapshot: snapshotOf(result, verdict, []) };
   }
 
   const method = config.method === 'HEAD' && usesHeadFallback(m) ? 'GET' : config.method;
@@ -91,10 +117,7 @@ export async function runHttpCheck(deps: EngineDeps, m: ClaimedMonitor): Promise
   });
   if (!probed) return { hostBusy: true };
   const result = await probed;
-  return {
-    startedAt,
-    result,
-    verdict: safeVerdict(result, config, m.slow_threshold_ms, Object.values(secrets)),
-    learnedHeadFallback,
-  };
+  const values = Object.values(secrets);
+  const verdict = safeVerdict(result, config, m.slow_threshold_ms, values);
+  return { startedAt, result, verdict, learnedHeadFallback, snapshot: snapshotOf(result, verdict, values) };
 }

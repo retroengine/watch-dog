@@ -41,6 +41,46 @@ export interface Account {
   userId: string;
 }
 
+export interface AlertChannels {
+  config_encrypted: string;
+  consecutive_failures: Generated<number>;
+  created_at: Generated<Timestamp>;
+  display: string;
+  enabled: Generated<boolean>;
+  health: Generated<string>;
+  id: Generated<string>;
+  label: string;
+  last_error: string | null;
+  type: string;
+  user_id: string;
+  verified_at: Timestamp | null;
+}
+
+export interface AlertDeliveries {
+  attempts: Generated<number>;
+  channel_id: string;
+  created_at: Generated<Timestamp>;
+  event_id: string;
+  id: Generated<string>;
+  last_error: string | null;
+  latency_ms: number | null;
+  locked_until: Timestamp | null;
+  next_attempt_at: Generated<Timestamp>;
+  sent_at: Timestamp | null;
+  status: Generated<string>;
+  useful: boolean | null;
+}
+
+export interface AlertEvents {
+  created_at: Generated<Timestamp>;
+  id: Generated<string>;
+  incident_id: string | null;
+  kind: string;
+  monitor_id: string;
+  payload: Json;
+  user_id: string;
+}
+
 export interface AuditLog {
   action: string;
   actor_id: string | null;
@@ -73,10 +113,31 @@ export interface Checks {
   total_ms: number | null;
 }
 
+export interface Incidents {
+  acknowledged_at: Timestamp | null;
+  acknowledged_by: string | null;
+  cause: string;
+  confirmed_at: Timestamp;
+  id: Generated<string>;
+  in_maintenance: Generated<boolean>;
+  last_error: string | null;
+  last_reminder_at: Timestamp | null;
+  monitor_id: string;
+  resolved_at: Timestamp | null;
+  snapshot: Json | null;
+  started_at: Timestamp;
+  user_id: string;
+}
+
 export interface JobState {
   name: string;
   updated_at: Generated<Timestamp>;
   value: Json;
+}
+
+export interface MonitorChannels {
+  channel_id: string;
+  monitor_id: string;
 }
 
 export interface MonitorPauses {
@@ -200,9 +261,14 @@ export interface Verification {
 
 export interface DB {
   account: Account;
+  alert_channels: AlertChannels;
+  alert_deliveries: AlertDeliveries;
+  alert_events: AlertEvents;
   audit_log: AuditLog;
   checks: Checks;
+  incidents: Incidents;
   job_state: JobState;
+  monitor_channels: MonitorChannels;
   monitor_pauses: MonitorPauses;
   monitors: Monitors;
   plans: Plans;

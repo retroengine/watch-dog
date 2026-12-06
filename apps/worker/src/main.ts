@@ -8,6 +8,7 @@ import { createDb } from '@watchdog/db';
 import { createProbeDeps } from '@watchdog/probe';
 import pino from 'pino';
 import { serializeError } from './logging';
+import { startCanaries } from './engine/canary';
 import { HostRateLimiter } from './engine/host-rate';
 import { HostLimiter, Limiter } from './engine/limiter';
 import { runScheduler } from './engine/scheduler';
@@ -16,6 +17,7 @@ import { newStats } from './engine/types';
 import { loadEnv } from './env';
 import { schedule } from './jobs/cron';
 import { ensurePartitions } from './jobs/partitions';
+import { remindersJob } from './jobs/reminders';
 
 const env = loadEnv(process.env);
 const logger = pino({ level: env.LOG_LEVEL, serializers: { err: serializeError } });
@@ -45,6 +47,11 @@ if (env.WORKER_ROLES.includes('engine')) {
   running.push(
     createTestRunner({ db, keys, probe, logger, hostRate: testRunHostRate, hostLimiter }).start(env.DATABASE_URL),
   );
+  if (env.CANARY_URLS.length === 0 && env.NODE_ENV === 'production') {
+    logger.warn('CANARY_URLS is empty: a network outage here would count as every monitor failing');
+  }
+  const health = startCanaries({ urls: env.CANARY_URLS, probe, logger });
+  running.push({ stop: async () => health.stop() });
   const abort = new AbortController();
   const engine = runScheduler(
     {
@@ -57,6 +64,7 @@ if (env.WORKER_ROLES.includes('engine')) {
       logger,
       region: env.ENGINE_REGION,
       stats: newStats(),
+      health,
     },
     abort.signal,
   );
@@ -72,7 +80,8 @@ if (env.WORKER_ROLES.includes('jobs')) {
   const partitions = schedule('0 * * * *', 'partitions', { db, logger }, (trx) => ensurePartitions(trx), {
     runNow: true,
   });
-  running.push({ stop: async () => partitions.stop() });
+  const reminders = schedule('* * * * *', 'reminders', { db, logger }, remindersJob);
+  running.push({ stop: async () => partitions.stop() }, { stop: async () => reminders.stop() });
 }
 // The notifier role arrives in M7.
 

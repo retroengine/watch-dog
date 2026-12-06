@@ -1,6 +1,7 @@
 import {
   evaluateHttp,
   hostOf,
+  redactedPreview,
   openHeaders,
   redactSecrets,
   TEST_RUNS_CHANNEL,
@@ -41,17 +42,6 @@ const round = (n: number | null | undefined) => (typeof n === 'number' ? Math.ro
 // NUL can't be stored in jsonb; binary responses would otherwise fail to save.
 const clean = (s: string) => s.replaceAll('\u0000', '');
 
-/**
- * The first 2 KB of the body as text, redacted BEFORE it is cut, so a secret crossing the cut is still
- * masked: decode a little more, redact, then trim back to 2 KB.
- */
-function preview(bytes: Uint8Array, secrets: readonly string[]): string {
-  const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes.subarray(0, PREVIEW_BYTES + 4096));
-  const redacted = secrets.length > 0 ? redactSecrets(text, secrets) : text;
-  const cut = Buffer.from(redacted, 'utf8').subarray(0, PREVIEW_BYTES);
-  return clean(new TextDecoder('utf-8', { fatal: false }).decode(cut));
-}
-
 function toResult(r: ProbeResult, v: Verdict, secrets: readonly string[]): TestRunResult {
   const timings = Object.fromEntries(Object.entries(r.timings).map(([k, value]) => [k, round(value)]));
   return {
@@ -63,7 +53,7 @@ function toResult(r: ProbeResult, v: Verdict, secrets: readonly string[]): TestR
     tls: r.ok ? r.tls : null,
     redirects: r.redirects.map((h) => ({ url: h.url, statusCode: h.statusCode })),
     finalUrl: r.ok ? r.finalUrl : null,
-    bodyPreview: r.ok ? preview(r.body.bytes, secrets) : null,
+    bodyPreview: r.ok ? redactedPreview(r.body.bytes, secrets, PREVIEW_BYTES) : null,
     truncated: r.ok ? r.body.truncated || r.body.bytes.length > PREVIEW_BYTES : false,
     assertions: v.assertions,
   };

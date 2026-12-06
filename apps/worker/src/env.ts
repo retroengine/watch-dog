@@ -35,6 +35,17 @@ const EnvSchema = z
     ENGINE_CONCURRENCY: z.coerce.number().int().min(1).max(1000).default(100),
     ENGINE_REGION: z.string().min(1).max(32).default('primary'),
     PROBE_USER_AGENT: z.string().min(1).default('WatchdogBot/1.0'),
+    // Connectivity-check URLs for the engine health gate (section M6 step 7). Empty: no gate.
+    CANARY_URLS: z
+      .string()
+      .default('')
+      .transform((s) =>
+        s
+          .split(',')
+          .map((u) => u.trim())
+          .filter(Boolean),
+      )
+      .pipe(z.array(z.url({ protocol: /^https?$/ })).max(5)),
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   })
   .refine((e) => !(e.NODE_ENV === 'production' && e.ALLOW_PRIVATE_TARGETS), {
