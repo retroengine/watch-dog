@@ -10,6 +10,7 @@ import {
   notifyAlerts,
   openIncident,
   resolveIncident,
+  SLOW_STREAK,
   slowStep,
   transition,
   type AlertPayload,
@@ -210,11 +211,28 @@ export async function applyResult(deps: EngineDeps, claim: ClaimedMonitor, outco
     }
     if (cert.alert && tls) {
       const sent = await alert('ssl_expiring', null, {
-        certificate: { daysLeft: cert.alert.daysLeft, threshold: cert.alert.threshold, validTo: tls.validTo },
+        certificate: {
+          daysLeft: cert.alert.daysLeft,
+          threshold: cert.alert.threshold,
+          validTo: tls.validTo,
+          issuer: tls.issuer.slice(0, 200),
+        },
       });
       alerted ||= sent;
     }
-    if (slow.alert) alerted = (await alert('slow', null)) || alerted;
+    if (slow.alert) {
+      // The streak that raised it, this check included (it was recorded above).
+      const recent = await trx
+        .selectFrom('checks')
+        .select('total_ms')
+        .where('monitor_id', '=', m.id)
+        .where('checked_at', '>', sql<Date>`${outcome.startedAt}::timestamptz - interval '1 day'`)
+        .orderBy('checked_at', 'desc')
+        .limit(SLOW_STREAK)
+        .execute();
+      const recentMs = recent.map((r) => r.total_ms).filter((v): v is number => v !== null);
+      alerted = (await alert('slow', null, { slow: { thresholdMs: m.slow_threshold_ms, recentMs } })) || alerted;
+    }
 
     // Save.
     const statusChanged = t.next.status !== m.status;
