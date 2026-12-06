@@ -5,5 +5,6 @@ export * from './mail';
 export * from './monitors';
 export * from './rules';
 export * from './schedule';
+export * from './state';
 export * from './targets';
 export * from './test-runs';
