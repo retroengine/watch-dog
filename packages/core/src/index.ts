@@ -9,5 +9,6 @@ export * from './monitors';
 export * from './rules';
 export * from './schedule';
 export * from './state';
+export * from './stats';
 export * from './targets';
 export * from './test-runs';
