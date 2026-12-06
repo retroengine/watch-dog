@@ -38,8 +38,19 @@ Scheduled jobs take a transaction-level advisory lock, so each runs on one worke
   never exceed two in flight; a used-up host rate postpones the check instead of sending it.
 - `next-check-at.test.ts`: ten checks each 2 s late stay on the 5-minute grid; an hour behind schedules
   within 60 s.
-- Soak (20 minutes, 20 monitors at 30 s, one `SIGKILL` of the worker mid-check): TBD: results being
-  measured; they replace this line. An hour-long run: TBD: measure in M14.
+- Soak on a laptop (2026-11-29, 10:25:52 to 10:43:20 UTC: planned for 20 minutes, it ran 17.5 before the
+  session ended; 20 monitors at 30 s against the mock target, spread over five host keys; one `SIGKILL`):
+  - 699 checks, 29 to 36 per monitor; no two rows for the same monitor and time.
+  - Gap between checks of one monitor: median 30.3 s, p95 30.5 s, max 32.2 s (651 gaps, killed monitor
+    excluded). Six gaps were under 29 s (shortest 23.2 s): five right after start-up and one right after
+    the restart, each following a late check, because the next check is anchored to the due time.
+  - The worker was killed 2.8 s into an 8-second check (claimed 10:27:20.36, killed 10:27:23.14). That
+    monitor was checked again at 10:29:20.56, 120.2 s after its claim: exactly one lease lost. Other
+    monitors' largest gap across the kill and restart was 32.2 s.
+  - Every monitor's last check was within 30 s of the end; no stuck monitors.
+  - Results: 465 ok, 233 `status` (the 503 and flaky monitors, as designed), 1 `reset` (the in-flight
+    check at the abrupt end).
+  - An hour-long run: TBD: measure in M14.
 - Engine throughput and schedule lag at scale: TBD: measure in M14.
 
 ## Consequences
