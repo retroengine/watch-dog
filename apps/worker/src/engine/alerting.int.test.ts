@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { parseKeyRing } from '@watchdog/core';
+import { enqueueAlert, parseKeyRing } from '@watchdog/core';
 import { createDb, listen, type Db } from '@watchdog/db';
 import { createTestDatabase, type TestDatabase } from '@watchdog/db/testing';
 import { startMockTarget, type MockTarget } from '@watchdog/mock-target';
@@ -226,6 +226,33 @@ describe('alerting', () => {
         .values({ monitor_id: id, user_id: user, started_at: new Date(), confirmed_at: new Date(), cause: 'status' })
         .execute(),
     ).rejects.toThrow(/incidents_one_open_per_monitor_uq/);
+  });
+
+  it('refuses a second "down" event for an incident, and a second delivery to the same channel', async () => {
+    const user = await newUser();
+    const site = await newSite();
+    const id = await insertMonitor(user, site.url);
+    const channels = await addChannels(user, id);
+    await site.set(false);
+    await checkNow(engine(), id, 3);
+    const [incident] = await incidentsOf(id);
+    const [down] = await eventsOf(id);
+    if (!incident || !down) throw new Error('expected an incident and its down event');
+    await expect(
+      enqueueAlert(db, {
+        kind: 'down',
+        userId: user,
+        monitorId: id,
+        incidentId: incident.id,
+        payload: { monitor: { id, name: 'Shop homepage', url: null } },
+      }),
+    ).rejects.toThrow(/alert_events_once_per_incident_uq/);
+    await expect(
+      db
+        .insertInto('alert_deliveries')
+        .values({ event_id: down.id, channel_id: channels.verified[0] as string })
+        .execute(),
+    ).rejects.toThrow(/alert_deliveries_event_id_channel_id_key/);
   });
 
   it('opens nothing when a stale claim reaches the threshold', async () => {
