@@ -158,17 +158,29 @@ export function renderSummary(kind: 'down' | 'recovered', names: readonly string
       };
 }
 
-/** The message of a channel test. Email adds its verification link. */
+/**
+ * The message of a channel test. A confirmation email goes to an address someone typed, perhaps a
+ * stranger's, so it carries none of the requester's text and says how to ignore it.
+ */
 export function renderChannelTest(label: string, verifyUrl: string | null): AlertMessage {
+  if (verifyUrl) {
+    return {
+      title: '[Watchdog] Confirm this address for alerts',
+      lines: [
+        'Someone asked Watchdog to send website monitoring alerts to this email address.',
+        'Confirm it to start receiving them. No alerts are sent here until the address is confirmed.',
+        "If you didn't ask for this, you can ignore this email.",
+      ],
+      links: [{ label: 'Confirm this address', url: verifyUrl }],
+    };
+  }
   return {
     title: '[TEST] Watchdog alerts work here',
     lines: [
       `This is a test message for the alert channel "${label}".`,
-      verifyUrl
-        ? 'Confirm this address to start receiving alerts here.'
-        : 'Alerts for the monitors you attach to it will arrive like this.',
+      'Alerts for the monitors you attach to it will arrive like this.',
     ],
-    links: verifyUrl ? [{ label: 'Confirm this address', url: verifyUrl }] : [],
+    links: [],
   };
 }
 
@@ -217,9 +229,27 @@ export function toSlack(m: AlertMessage): { text: string } {
   return { text: escapeSlack(toPlainText(m)).slice(0, 3000) };
 }
 
+/**
+ * Discord renders markdown, so text from users and from monitored servers is escaped: a server answering
+ * `[Log in](https://phish.example)` must show as text, not as a clickable link. Headings and lists only
+ * start a line, and every line we write starts with our own label, so `#` and `-` need escaping there only.
+ */
+export function escapeDiscord(s: string): string {
+  return s.replace(/[\\*_~`|>[\]()]/g, '\\$&').replace(/^([#-])/, '\\$1');
+}
+
 /** No mentions are ever parsed: a monitor named "@everyone" must not ping a whole server. */
 export function toDiscord(m: AlertMessage): { content: string; allowed_mentions: { parse: never[] } } {
-  return { content: toPlainText(m).slice(0, 2000), allowed_mentions: { parse: [] } };
+  const links = m.links.map((l) => `${l.label}: ${l.url}`); // our own labels and URLs, left clickable
+  const content = [
+    escapeDiscord(m.title),
+    '',
+    ...m.lines.map(escapeDiscord),
+    ...(links.length > 0 ? ['', ...links] : []),
+  ]
+    .join('\n')
+    .slice(0, 2000);
+  return { content, allowed_mentions: { parse: [] } };
 }
 
 /** Sent without parse_mode, so Telegram shows it as plain text and no markup in user values applies. */

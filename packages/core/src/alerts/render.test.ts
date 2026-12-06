@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AlertPayload } from './enqueue';
 import {
+  escapeDiscord,
   formatDuration,
   renderAlert,
   renderSummary,
@@ -128,6 +129,18 @@ describe('formats', () => {
     expect(text).not.toContain('<!channel>');
     expect(text).not.toContain('<https://evil');
     expect(text).toContain('&lt;!channel&gt; @everyone &lt;b&gt;x&lt;/b&gt; &amp; &lt;https://evil.example|click&gt;');
+  });
+
+  it('escapes Discord markdown in user and server text, but keeps our own links clickable', () => {
+    const phish = renderAlert(
+      'down',
+      { monitor, incident, check: { ...failedCheck, message: '[Log in](https://phish.example) **now** `x`' } },
+      ctx,
+    );
+    const { content } = toDiscord(withFeedback(phish, `${APP}/links/feedback?token=a_b-c`));
+    expect(content).toContain('Reason: \\[Log in\\]\\(https://phish.example\\) \\*\\*now\\*\\* \\`x\\`');
+    expect(content).toContain(`Was this alert useful?: ${APP}/links/feedback?token=a_b-c`);
+    expect(escapeDiscord('# heading')).toBe('\\# heading');
   });
 
   it('never lets Discord parse mentions, and stays within its 2000-character limit', () => {
