@@ -41,6 +41,19 @@ still show on the incident. A summary marks all its deliveries with one `sent_at
 messages, not rows. Three or more `down` (or `recovered`) deliveries for a channel in one batch become one
 summary for people's channels; webhooks always get every event, because programs want them.
 
+One slow channel must not delay anyone else's alerts. A claim takes at most 20 deliveries per channel and
+skips channels this notifier is already sending to; each channel runs in a pool of 20 slots, and the loop
+claims again as soon as a slot frees, without waiting for the rest of the batch. The lease is renewed
+before each send and anything no longer ours is dropped, so a delivery that waited in the queue can't be
+sent by two notifiers. When a send fails, the rest of that channel's batch takes the same outcome without
+being sent: a hanging endpoint costs one timeout per pass, not one per message. Channel tests run in their
+own pool of 5 for the same reason.
+
+A channel test sends a real message to an address the user typed, so it is capped per channel: 3
+confirmation emails a day to an unconfirmed address, 5 tests an hour for anything else. The
+confirmation email says why it came and that nothing more follows unless it is confirmed. Signed-link
+endpoints are limited per IP, and URLs carrying `token=` are logged without their query string.
+
 Every HTTP send, to providers and to users' webhooks alike, goes through the probe's `postJson()`, which
 applies the SSRF guard and never follows redirects. Telegram's `getUpdates` runs on one leader chosen by a
 session-level advisory lock, which PostgreSQL releases if the leader dies; the update offset is stored in
@@ -54,8 +67,15 @@ session-level advisory lock, which PostgreSQL releases if the leader dies; the u
   fail at once, mark the channel broken, audit it and email the owner once; a delivery left in `sending`
   past its lease is sent again, one with a live lease is left alone; five monitors down at once send one
   summary; the 31st message in an hour is skipped; SMTP 451 retries and 550 fails.
-- Breaking the code on purpose (no summaries, no lease reclaim, no leader lock) makes the matching tests
-  fail.
+- The same file, safety: a webhook whose name resolves to 127.0.0.1 fails at once with zero connections
+  to the target, as does a channel test to it (the channel stays unverified); the bot token appears in no
+  delivery error, channel error, test result or log line after a refused connection, a timeout and a 500;
+  a Discord alert is sent while another user's webhook hangs.
+- `channels-api.int.test.ts`: the 4th confirmation email in a day and the 6th test of a channel in an hour
+  are `RATE_LIMITED`, other channels still test; a feedback token can't verify a channel and a verify
+  link can't verify a non-email channel; the 4th signed-link request over a limit of 3 gets 429.
+- Breaking the code on purpose (no summaries, no lease reclaim, no leader lock, waiting for each channel
+  before claiming again) makes the matching tests fail.
 - `telegram-link.int.test.ts`: valid, expired and reused codes; a second linker never polls (the fake
   Telegram saw no 409) and takes over when the first stops.
 - `retry.test.ts`, `render.test.ts`, `signing.test.ts`: the schedule, escaping per format, token checks.
