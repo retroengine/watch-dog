@@ -3,6 +3,7 @@ import https from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { createMockApp, type MockState } from './app';
 import { createTestCertificates } from './certs';
+import { newProviderState, type InboxEntry, type ProviderMode } from './providers';
 
 export type MockTargetOptions = {
   host?: string;
@@ -26,6 +27,15 @@ export type MockTarget = {
   resetPeakInFlight: () => void;
   /** Requests seen per method and path, e.g. "HEAD /no-head". */
   requests: () => string[];
+  /** Messages the fake providers received, oldest first. */
+  inbox: (provider?: InboxEntry['provider']) => InboxEntry[];
+  clearInbox: () => void;
+  /** Makes a fake provider fail (or recover); `times` limits it to the next N requests. */
+  setProvider: (name: string, mode: ProviderMode) => void;
+  /** A message to the fake Telegram bot, as if a user sent it. */
+  telegramUpdate: (chatId: number, text: string) => void;
+  /** getUpdates calls so far, how many are waiting now, and how many were refused as a second poller. */
+  telegramStats: () => { polls: number; polling: number; conflicts: number };
   close: () => Promise<void>;
 };
 
@@ -39,6 +49,7 @@ export async function startMockTarget(options: MockTargetOptions = {}): Promise<
     sites: new Map(),
     flakyCounters: new Map(),
     inFlight: { now: 0, peak: 0 },
+    providers: newProviderState(),
   };
   const seen: string[] = [];
   const app = createMockApp(state);
@@ -89,6 +100,26 @@ export async function startMockTarget(options: MockTargetOptions = {}): Promise<
       state.inFlight.peak = state.inFlight.now;
     },
     requests: () => [...seen],
+    inbox: (provider) => state.providers.inbox.filter((e) => !provider || e.provider === provider),
+    clearInbox: () => {
+      state.providers.inbox.length = 0;
+    },
+    setProvider: (name, mode) => {
+      state.providers.modes.set(name, { ...mode });
+    },
+    telegramUpdate: (chatId, text) => {
+      const tg = state.providers.telegram;
+      tg.updates.push({
+        update_id: tg.nextId++,
+        message: { message_id: tg.nextId, chat: { id: chatId }, text, date: Math.floor(Date.now() / 1000) },
+      });
+      tg.pushed.emit('update');
+    },
+    telegramStats: () => ({
+      polls: state.providers.telegram.polls,
+      polling: state.providers.telegram.polling.size,
+      conflicts: state.providers.telegram.conflicts,
+    }),
     close: async () => {
       await Promise.all(
         servers.map(

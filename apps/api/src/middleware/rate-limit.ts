@@ -22,3 +22,20 @@ export function userRateLimit(options: { perMinute: number }): RequestHandler {
     },
   });
 }
+
+/**
+ * Per-client-IP limit for the few endpoints that work without a session (signed links). `trust proxy` is
+ * set to exactly one hop, so the IP is Caddy's view of the client, not a header the client chose.
+ */
+export function ipRateLimit(options: { perMinute: number }): RequestHandler {
+  return rateLimit({
+    windowMs: 60_000,
+    limit: options.perMinute,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: (_req, res, next) => {
+      res.setHeader('retry-after', '60');
+      next(new AppError('RATE_LIMITED', 'Too many requests, please slow down'));
+    },
+  });
+}

@@ -1,3 +1,4 @@
+import { DEV_ONLY_SIGNING_SECRET } from '@watchdog/core';
 import { z } from 'zod';
 
 export const WORKER_ROLES = ['engine', 'notifier', 'jobs'] as const;
@@ -47,10 +48,28 @@ const EnvSchema = z
       )
       .pipe(z.array(z.url({ protocol: /^https?$/ })).max(5)),
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+    // The notifier (section M7). Links in alerts are signed with SIGNING_SECRET, the same key as the API's.
+    SIGNING_SECRET: z.string().min(32, 'Generate one with: openssl rand -base64 32'),
+    SMTP_URL: z.url(),
+    EMAIL_FROM_ALERTS: z.string().min(3),
+    TELEGRAM_BOT_TOKEN: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(20).optional()),
+    TELEGRAM_API_BASE: z.url({ protocol: /^https?$/ }).default('https://api.telegram.org'),
+    // Development and tests only: send Discord and Slack messages to the mock target, e.g. http://localhost:4000/fake.
+    FAKE_PROVIDERS_URL: z.preprocess((v) => (v === '' ? undefined : v), z.url({ protocol: /^https?$/ }).optional()),
   })
-  .refine((e) => !(e.NODE_ENV === 'production' && e.ALLOW_PRIVATE_TARGETS), {
-    path: ['ALLOW_PRIVATE_TARGETS'],
-    message: 'ALLOW_PRIVATE_TARGETS must never be true in production',
+  .superRefine((e, ctx) => {
+    if (e.NODE_ENV !== 'production') return;
+    const refuse = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
+    if (e.ALLOW_PRIVATE_TARGETS)
+      refuse('ALLOW_PRIVATE_TARGETS', 'ALLOW_PRIVATE_TARGETS must never be true in production');
+    if (e.SIGNING_SECRET === DEV_ONLY_SIGNING_SECRET) {
+      refuse('SIGNING_SECRET', 'The development placeholder is not allowed in production');
+    }
+    if (e.FAKE_PROVIDERS_URL) refuse('FAKE_PROVIDERS_URL', 'Must not be set in production');
+    // Links in alerts (feedback, channel verification) are built from APP_URL and carry signed tokens.
+    if (new URL(e.APP_URL).protocol !== 'https:') refuse('APP_URL', 'Must be https:// in production');
+    if (new URL(e.TELEGRAM_API_BASE).protocol !== 'https:')
+      refuse('TELEGRAM_API_BASE', 'Must be https:// in production');
   });
 
 export type Env = z.infer<typeof EnvSchema>;

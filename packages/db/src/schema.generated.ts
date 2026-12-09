@@ -228,6 +228,14 @@ export interface Session {
   userId: string;
 }
 
+export interface TelegramLinkCodes {
+  code: string;
+  expires_at: Timestamp;
+  label: string;
+  used_at: Timestamp | null;
+  user_id: string;
+}
+
 export interface TestRuns {
   created_at: Generated<Timestamp>;
   finished_at: Timestamp | null;
@@ -275,6 +283,7 @@ export interface DB {
   profiles: Profiles;
   rateLimit: RateLimit;
   session: Session;
+  telegram_link_codes: TelegramLinkCodes;
   test_runs: TestRuns;
   user: User;
   verification: Verification;

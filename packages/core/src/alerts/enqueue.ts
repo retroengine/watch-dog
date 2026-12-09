@@ -29,7 +29,9 @@ export type AlertPayload = {
     statusCode: number | null;
     totalMs: number | null;
   };
-  certificate?: { daysLeft: number; threshold: number; validTo: string };
+  certificate?: { daysLeft: number; threshold: number; validTo: string; issuer?: string };
+  /** The slow streak that raised a `slow` alert: the threshold and the streak's response times. */
+  slow?: { thresholdMs: number | null; recentMs: number[] };
 };
 
 export type AlertToSend = {

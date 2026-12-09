@@ -120,11 +120,13 @@ describe('creating monitors', () => {
     expect((await create(b.agent, { ...minimal(`https://${host()}/`), intervalSeconds: 30 })).status).toBe(201);
   });
 
-  it('refuses channel ids until alert channels exist', async () => {
+  it('attaches the account email channel by default, and refuses channel ids that are not the caller’s', async () => {
     const { agent } = await createSignedInAgent(t);
+    const created = await create(agent, minimal());
+    const channels = await agent.get('/api/v1/channels');
+    expect(created.body.channelIds).toEqual([channels.body.items[0].id]);
     const res = await create(agent, { ...minimal(), channelIds: [randomUUID()] });
-    expect(res.status).toBe(400);
-    expect(res.body.error.fields.channelIds).toBeDefined();
+    expect(res.status).toBe(404);
   });
 });
 

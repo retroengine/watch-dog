@@ -5,3 +5,4 @@ export * from './me';
 export * from './schemas/incident';
 export * from './schemas/monitor';
 export * from './time-zones';
+export * from './schemas/channel';

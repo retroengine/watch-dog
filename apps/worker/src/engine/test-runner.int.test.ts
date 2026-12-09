@@ -4,7 +4,7 @@ import { createDb, type Db } from '@watchdog/db';
 import { createTestDatabase, type TestDatabase } from '@watchdog/db/testing';
 import { startMockTarget, type MockTarget } from '@watchdog/mock-target';
 import { MAX_BODY_BYTES, type ProbeDeps, type Resolver } from '@watchdog/probe';
-import { CreateMonitor, type TestRunRequestInput } from '@watchdog/shared';
+import { CreateMonitor, type MonitorTestRunInput } from '@watchdog/shared';
 import { sql } from 'kysely';
 import pino from 'pino';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
@@ -50,6 +50,13 @@ const runner = (probe: ProbeDeps, over: { hostRate?: HostRateLimiter; concurrenc
     concurrency: over.concurrency,
   });
 
+/** A monitor test run's DTO, narrowed so its result has the probe's fields. */
+async function monitorRun(userId: string, id: string) {
+  const run = await getTestRun(db, userId, id);
+  if (run.kind !== 'monitor') throw new Error(`expected a monitor test run, got ${run.kind}`);
+  return run;
+}
+
 async function newUser(): Promise<string> {
   const id = randomUUID();
   await sql`INSERT INTO "user" (id, name, email, "emailVerified") VALUES (${id}, 'W', ${`${id}@test.example`}, true)`.execute(
@@ -58,7 +65,7 @@ async function newUser(): Promise<string> {
   return id;
 }
 
-function request(url: string, extra: Partial<TestRunRequestInput['monitor']> = {}): TestRunRequestInput {
+function request(url: string, extra: Partial<MonitorTestRunInput['monitor']> = {}): MonitorTestRunInput {
   return { kind: 'monitor', monitor: CreateMonitor.parse({ name: 't', type: 'http', url, ...extra }) };
 }
 
@@ -79,7 +86,7 @@ describe('test runner', () => {
     const r = runner(probeDeps(relaxed));
     expect(await r.runOnce()).toBe(1);
 
-    const run = await getTestRun(db, userId, id);
+    const run = await monitorRun(userId, id);
     expect(run.status).toBe('done');
     expect(run.finishedAt).not.toBeNull();
     if (!run.result?.ok) throw new Error(`expected ok, got ${JSON.stringify(run.result)}`);
@@ -109,7 +116,7 @@ describe('test runner', () => {
 
     await runner(probeDeps(SAFE_TARGET_POLICY, resolver)).runOnce();
 
-    const run = await getTestRun(db, userId, id);
+    const run = await monitorRun(userId, id);
     expect(run.status).toBe('done');
     expect(run.result).toMatchObject({ ok: false, reason: 'blocked_target' });
     expect(target.connectionCount() - before).toBe(0);
@@ -127,7 +134,7 @@ describe('test runner', () => {
       }),
     });
     await runner(probeDeps(relaxed)).runOnce();
-    const run = await getTestRun(db, userId, id);
+    const run = await monitorRun(userId, id);
     expect(run.result).toMatchObject({
       ok: false,
       reason: 'json',
@@ -144,7 +151,7 @@ describe('test runner', () => {
     const userId = await newUser();
     const { id } = await queueTestRun({ db, keys, targetPolicy: relaxed }, userId, request(target.url('/big/1')));
     await runner(probeDeps(relaxed)).runOnce();
-    const run = await getTestRun(db, userId, id);
+    const run = await monitorRun(userId, id);
     if (!run.result?.ok) throw new Error('expected ok');
     expect(Buffer.byteLength(run.result.bodyPreview ?? '')).toBe(2048);
     expect(run.result.truncated).toBe(true);
@@ -197,7 +204,7 @@ describe('test runner', () => {
     await sql`INSERT INTO test_runs (id, user_id, kind, input, created_at)
               VALUES (${id}, ${userId}, 'monitor', '{}', now() - interval '3 minutes')`.execute(db);
     await runner(probeDeps(relaxed)).sweep();
-    const run = await getTestRun(db, userId, id);
+    const run = await monitorRun(userId, id);
     expect(run.status).toBe('error');
     expect(run.result?.message).toContain('waited too long');
   });
@@ -249,7 +256,7 @@ describe('test runner', () => {
       }),
     });
     await runner(probeDeps(relaxed)).runOnce();
-    const run = await getTestRun(db, userId, id);
+    const run = await monitorRun(userId, id);
     expect(run.result?.bodyPreview).not.toContain(secret.slice(0, 12));
     expect(run.result?.bodyPreview?.endsWith('•') || run.result?.bodyPreview?.includes('••••')).toBe(true);
   });

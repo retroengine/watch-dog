@@ -1,5 +1,6 @@
 export * from './accounts';
 export * from './alerts';
+export * from './channels';
 export * from './checks';
 export * from './crypto';
 export * from './incidents';

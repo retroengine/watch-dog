@@ -19,6 +19,13 @@ describe('safeLogUrl', () => {
     expect(safeLogReq(other)).toBe(other);
   });
 
+  it('drops signed alert-link tokens, wherever a token sits in a query', () => {
+    expect(safeLogUrl('/api/v1/alerts/feedback?token=eyJwIjoiZmVlZGJhY2sifQ.mac')).toBe('/api/v1/alerts/feedback');
+    expect(safeLogUrl('/api/v1/anything?x=1&token=secret')).toBe('/api/v1/anything');
+    const req = { url: '/api/v1/alerts/feedback?token=t', query: { token: 't' } };
+    expect(safeLogReq(req)).toEqual({ url: '/api/v1/alerts/feedback' });
+  });
+
   it('leaves other URLs alone', () => {
     expect(safeLogUrl('/api/v1/me?x=1')).toBe('/api/v1/me?x=1');
     expect(safeLogUrl('/api/auth/sign-in/email')).toBe('/api/auth/sign-in/email');

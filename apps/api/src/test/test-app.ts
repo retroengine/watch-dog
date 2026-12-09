@@ -1,5 +1,5 @@
 // Builds the real app against a private test database (section 14.2). Test-only.
-import { createMemoryMailer, type SentEmail } from '@watchdog/core';
+import { createMemoryMailer, type KeyRing, type SentEmail } from '@watchdog/core';
 import { createDb, type Db } from '@watchdog/db';
 import { createTestDatabase, type TestDatabase } from '@watchdog/db/testing';
 import pino from 'pino';
@@ -14,6 +14,7 @@ export const APP_URL = 'http://localhost:5173';
 export const silentLogger = pino({ level: 'silent' });
 
 export const TEST_ENCRYPTION_KEYS = `test:${Buffer.alloc(32, 7).toString('base64')}`;
+export const TEST_SIGNING_SECRET = 'test-signing-secret-that-is-at-least-32-chars';
 /** Stands in for Watchdog's public domain, which monitors may never target. */
 export const OWN_DOMAIN = 'watchdog.example';
 
@@ -28,6 +29,8 @@ export function testEnv(databaseUrl: string, overrides: Record<string, string> =
     BETTER_AUTH_URL: APP_URL,
     SMTP_URL: 'smtp://localhost:1025',
     EMAIL_FROM_ACCOUNT: 'Watchdog <account@test.example>',
+    SIGNING_SECRET: TEST_SIGNING_SECRET,
+    TELEGRAM_BOT_USERNAME: 'watchdog_test_bot',
     ...overrides,
   });
 }
@@ -36,6 +39,7 @@ export type BuiltApp = {
   app: ReturnType<typeof createApp>;
   db: Db;
   auth: Auth;
+  keys: KeyRing;
   /** Every email the app "sent", newest last. */
   sent: SentEmail[];
   destroy: () => Promise<void>;
@@ -45,15 +49,24 @@ export type BuiltApp = {
 export function buildApp(
   databaseUrl: string,
   logger: Logger = silentLogger,
-  options: { rateLimitPerMinute?: number; allowPrivateTargets?: boolean } = {},
+  options: { rateLimitPerMinute?: number; linkRateLimitPerMinute?: number; allowPrivateTargets?: boolean } = {},
 ): BuiltApp {
   const env = testEnv(databaseUrl, options.allowPrivateTargets ? { ALLOW_PRIVATE_TARGETS: 'true' } : {});
   const { keys, targetPolicy } = buildSecurity(env, [OWN_DOMAIN]);
   const { db, pool } = createDb(databaseUrl);
   const mailer = createMemoryMailer();
   const auth = createAuth({ pool, db, env, mailer, logger });
-  const app = createApp({ db, env, logger, auth, keys, targetPolicy, rateLimitPerMinute: options.rateLimitPerMinute });
-  return { app, db, auth, sent: mailer.sent, destroy: () => db.destroy() };
+  const app = createApp({
+    db,
+    env,
+    logger,
+    auth,
+    keys,
+    targetPolicy,
+    rateLimitPerMinute: options.rateLimitPerMinute,
+    linkRateLimitPerMinute: options.linkRateLimitPerMinute,
+  });
+  return { app, db, auth, keys, sent: mailer.sent, destroy: () => db.destroy() };
 }
 
 export type TestApp = BuiltApp & { testDb: TestDatabase; close: () => Promise<void> };
