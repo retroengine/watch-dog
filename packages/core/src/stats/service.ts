@@ -26,7 +26,7 @@ import { zonedDays } from './zoned-days';
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
-const RANGE_MS: Record<StatsRange, number> = {
+export const RANGE_MS: Record<StatsRange, number> = {
   '24h': DAY,
   '7d': 7 * DAY,
   '30d': 30 * DAY,
