@@ -21,3 +21,7 @@ coverage/
 
 # generated test certificates
 tools/mock-target/.certs/
+
+# Playwright output
+test-results/
+playwright-report/

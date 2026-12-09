@@ -1,0 +1,16 @@
+{
+  "name": "@watchdog/e2e",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "e2e": "playwright test",
+    "typecheck": "tsc --noEmit -p .",
+    "preview": "tsx src/preview.ts"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@types/pg": "^8.23.1",
+    "pg": "^8.23.1"
+  }
+}
