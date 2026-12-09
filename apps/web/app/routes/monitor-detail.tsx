@@ -1,6 +1,7 @@
 import { FAILURE_REASON_TEXT, STATS_RANGES, type MonitorDto, type MonitorStatsDto, type StatsRange } from '@watchdog/shared';
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { BadgeCard } from '~/components/badge-card';
 import { CertificateCard } from '~/components/certificate-card';
 import { ArrowLeftIcon, PauseIcon, PlayIcon, TrashIcon } from '~/components/icons';
 import { IncidentLine } from '~/components/incident-line';
@@ -37,7 +38,10 @@ export default function MonitorDetail() {
         <div className="lg:col-span-2">
           <IncidentsSection id={id} timeZone={timeZone} />
         </div>
-        <CertificateCard certificate={m.certificate} warnDays={m.sslWarnDays} timeZone={timeZone} />
+        <div className="space-y-6">
+          <CertificateCard certificate={m.certificate} warnDays={m.sslWarnDays} timeZone={timeZone} />
+          <BadgeCard monitor={m} />
+        </div>
       </div>
       <RecentChecks id={id} timeZone={timeZone} />
     </div>

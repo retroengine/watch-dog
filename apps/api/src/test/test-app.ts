@@ -57,9 +57,15 @@ export function buildApp(
     linkRateLimitPerMinute?: number;
     allowPrivateTargets?: boolean;
     livePingMs?: number;
+    contactLimitPerHour?: number;
+    publicStatusTtlMs?: number;
+    env?: Record<string, string>;
   } = {},
 ): BuiltApp {
-  const env = testEnv(databaseUrl, options.allowPrivateTargets ? { ALLOW_PRIVATE_TARGETS: 'true' } : {});
+  const env = testEnv(databaseUrl, {
+    ...(options.allowPrivateTargets ? { ALLOW_PRIVATE_TARGETS: 'true' } : {}),
+    ...options.env,
+  });
   const { keys, targetPolicy } = buildSecurity(env, [OWN_DOMAIN]);
   const { db, pool } = createDb(databaseUrl);
   const mailer = createMemoryMailer();
@@ -70,10 +76,13 @@ export function buildApp(
     env,
     logger,
     auth,
+    mailer,
     keys,
     targetPolicy,
     events,
     livePingMs: options.livePingMs,
+    contactLimitPerHour: options.contactLimitPerHour,
+    publicStatusTtlMs: options.publicStatusTtlMs,
     rateLimitPerMinute: options.rateLimitPerMinute,
     linkRateLimitPerMinute: options.linkRateLimitPerMinute,
   });

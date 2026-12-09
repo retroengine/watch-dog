@@ -7,3 +7,4 @@ export * from './zoned-days';
 export * from './rollups';
 export * from './service';
 export * from './summary';
+export * from './uptime-inputs';

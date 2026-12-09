@@ -125,6 +125,49 @@ describe('reminders', () => {
     expect(await remindersOf(noReminders.incidentId)).toHaveLength(0);
   });
 
+  it('sends none while a maintenance window covers the monitor, even for an outage that began before it', async () => {
+    const forMonitor = await downMonitor();
+    const forAll = await downMonitor();
+    const otherMonitor = await downMonitor();
+    const sibling = randomUUID(); // another of the same user's monitors
+    await db
+      .insertInto('monitors')
+      .values({
+        id: sibling,
+        user_id: otherMonitor.userId,
+        name: 'Blog',
+        type: 'http',
+        url: 'https://blog.example.in/',
+        target_host: 'blog.example.in',
+        config: JSON.stringify({}),
+        interval_seconds: 300,
+        next_check_at: sql<Date>`now() + interval '1 day'`,
+      })
+      .execute();
+    await db
+      .insertInto('maintenance_windows')
+      .values([
+        {
+          user_id: forMonitor.userId,
+          monitor_id: forMonitor.monitorId,
+          starts_at: minutesAfter(20),
+          ends_at: minutesAfter(60),
+        },
+        { user_id: forAll.userId, monitor_id: null, starts_at: minutesAfter(20), ends_at: minutesAfter(60) },
+        // A window on the same user's other monitor doesn't apply.
+        { user_id: otherMonitor.userId, monitor_id: sibling, starts_at: minutesAfter(20), ends_at: minutesAfter(60) },
+      ])
+      .execute();
+    await runJob(minutesAfter(30));
+    expect(await remindersOf(forMonitor.incidentId)).toHaveLength(0);
+    expect(await remindersOf(forAll.incidentId)).toHaveLength(0);
+    expect(await remindersOf(otherMonitor.incidentId)).toHaveLength(1);
+
+    await runJob(minutesAfter(60)); // the window has ended
+    expect(await remindersOf(forMonitor.incidentId)).toHaveLength(1);
+    expect(await remindersOf(forAll.incidentId)).toHaveLength(1);
+  });
+
   it('never reminds twice when two workers run the job at the same moment', async () => {
     const { incidentId } = await downMonitor();
     await Promise.all([runJob(minutesAfter(30)), runJob(minutesAfter(30))]);

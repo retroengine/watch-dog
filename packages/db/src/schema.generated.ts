@@ -141,6 +141,15 @@ export interface Checks {
   total_ms: number | null;
 }
 
+export interface ContactMessages {
+  created_at: Generated<Timestamp>;
+  email: string;
+  id: Generated<Int8>;
+  ip: string | null;
+  message: string;
+  name: string;
+}
+
 export interface Incidents {
   acknowledged_at: Timestamp | null;
   acknowledged_by: string | null;
@@ -161,6 +170,19 @@ export interface JobState {
   name: string;
   updated_at: Generated<Timestamp>;
   value: Json;
+}
+
+export interface MaintenanceWindows {
+  created_at: Generated<Timestamp>;
+  ends_at: Timestamp;
+  id: Generated<string>;
+  /**
+   * NULL = all of the user's monitors
+   */
+  monitor_id: string | null;
+  reason: string | null;
+  starts_at: Timestamp;
+  user_id: string;
 }
 
 export interface MonitorChannels {
@@ -196,6 +218,7 @@ export interface Monitors {
   last_status_change_at: Timestamp | null;
   name: string;
   next_check_at: Generated<Timestamp>;
+  public_id: string | null;
   recovery_threshold: Generated<number>;
   reminder_minutes: number | null;
   retry_delay_seconds: Generated<number>;
@@ -256,6 +279,24 @@ export interface Session {
   userId: string;
 }
 
+export interface StatusPageMonitors {
+  display_name: string;
+  monitor_id: string;
+  position: number;
+  status_page_id: string;
+}
+
+export interface StatusPages {
+  created_at: Generated<Timestamp>;
+  description: string | null;
+  id: Generated<string>;
+  published: Generated<boolean>;
+  slug: string;
+  timezone: Generated<string>;
+  title: string;
+  user_id: string;
+}
+
 export interface TelegramLinkCodes {
   code: string;
   expires_at: Timestamp;
@@ -304,8 +345,10 @@ export interface DB {
   check_rollups_daily: CheckRollupsDaily;
   check_rollups_hourly: CheckRollupsHourly;
   checks: Checks;
+  contact_messages: ContactMessages;
   incidents: Incidents;
   job_state: JobState;
+  maintenance_windows: MaintenanceWindows;
   monitor_channels: MonitorChannels;
   monitor_pauses: MonitorPauses;
   monitors: Monitors;
@@ -313,6 +356,8 @@ export interface DB {
   profiles: Profiles;
   rateLimit: RateLimit;
   session: Session;
+  status_page_monitors: StatusPageMonitors;
+  status_pages: StatusPages;
   telegram_link_codes: TelegramLinkCodes;
   test_runs: TestRuns;
   user: User;

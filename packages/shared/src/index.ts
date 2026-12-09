@@ -8,3 +8,7 @@ export * from './time-zones';
 export * from './schemas/channel';
 export * from './schemas/stats';
 export * from './schemas/events';
+export * from './schemas/maintenance';
+export * from './schemas/status-pages';
+export * from './schemas/contact';
+export * from './schemas/badge';

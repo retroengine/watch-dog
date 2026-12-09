@@ -1,5 +1,6 @@
-import type { KeyRing, TargetPolicy } from '@watchdog/core';
+import type { KeyRing, Mailer, TargetPolicy } from '@watchdog/core';
 import type { Db } from '@watchdog/db';
+import type { PublicStatusDto } from '@watchdog/shared';
 import { toNodeHandler } from 'better-auth/node';
 import express, { type Express } from 'express';
 import { pinoHttp } from 'pino-http';
@@ -15,14 +16,19 @@ import { originCheck } from './middleware/origin-check';
 import { userRateLimit } from './middleware/rate-limit';
 import { requestId } from './middleware/request-id';
 import { requireUser } from './middleware/require-user';
+import { createTtlCache } from './public/ttl-cache';
+import { badgeRouter, badgeSettingsRouter } from './routes/badges';
 import { channelsRouter } from './routes/channels';
 import { eventsRouter } from './routes/events';
 import { healthRouter } from './routes/health';
 import { incidentsRouter } from './routes/incidents';
 import { linksRouter } from './routes/links';
+import { maintenanceRouter } from './routes/maintenance';
 import { meRouter } from './routes/me';
 import { monitorsRouter } from './routes/monitors';
+import { publicRouter } from './routes/public';
 import { statsRouter } from './routes/stats';
+import { statusPagesRouter } from './routes/status-pages';
 import { testRunsRouter } from './routes/test-runs';
 
 export type AppDeps = {
@@ -30,6 +36,7 @@ export type AppDeps = {
   env: Env;
   logger: Logger;
   auth: Auth;
+  mailer: Mailer;
   keys: KeyRing;
   targetPolicy: TargetPolicy;
   /** Live updates: fed by one LISTEN connection in main.ts (section M9 step 1). */
@@ -40,6 +47,10 @@ export type AppDeps = {
   rateLimitPerMinute?: number;
   /** Per-IP requests per minute on the signed-link endpoints (default 30). */
   linkRateLimitPerMinute?: number;
+  /** Per-IP contact form messages per hour (default 5). */
+  contactLimitPerHour?: number;
+  /** How long a public status page is cached (default 30 s). */
+  publicStatusTtlMs?: number;
 };
 
 /** Builds the app from its dependencies. Never reads process.env or opens connections (main.ts does). */
@@ -66,9 +77,13 @@ export function createApp(deps: AppDeps): Express {
 
   app.use(express.json({ limit: '100kb' }));
 
+  // One per process; owner edits drop a page from it at once (section M10 step 5).
+  const statusCache = createTtlCache<PublicStatusDto>({ ttlMs: deps.publicStatusTtlMs ?? 30_000, maxEntries: 1000 });
+
   app.use('/api', healthRouter(deps));
-  // Signed-link endpoints answer without a session; anything they don't match falls through to the next.
-  app.use('/api/v1', originCheck(deps.env.APP_URL), linksRouter(deps));
+  app.use('/badge', badgeRouter(deps));
+  // Signed-link and public endpoints answer without a session; anything they don't match falls through.
+  app.use('/api/v1', originCheck(deps.env.APP_URL), linksRouter(deps), publicRouter(deps, statusCache));
   app.use(
     '/api/v1',
     originCheck(deps.env.APP_URL),
@@ -79,6 +94,9 @@ export function createApp(deps: AppDeps): Express {
     incidentsRouter(deps),
     statsRouter(deps),
     channelsRouter(deps),
+    maintenanceRouter(deps),
+    statusPagesRouter(deps, statusCache),
+    badgeSettingsRouter(deps),
     testRunsRouter(deps),
     eventsRouter(deps),
   );

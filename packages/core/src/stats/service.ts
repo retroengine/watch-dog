@@ -22,6 +22,7 @@ import type { Interval } from './intervals';
 import { mtbf, mttr } from './reliability';
 import { rawHourlySummary, readWatermark, WATERMARKS, type RollupRow } from './rollups';
 import { computeUptime, errorBudget } from './uptime';
+import { loadUptimeInputs } from './uptime-inputs';
 import { zonedDays } from './zoned-days';
 
 const HOUR = 3600_000;
@@ -224,7 +225,8 @@ const gate = (value: number | undefined, samples: number, min: number) =>
 
 /**
  * Stats for one of the owner's monitors over a range ending at `now` (section M8 step 7). Another user's
- * monitor is 404. Uptime and the daily bars come from incidents and pauses, never from counting checks.
+ * monitor is 404. Uptime and the daily bars come from incidents, pauses and maintenance windows, never from
+ * counting checks.
  */
 export async function getMonitorStats(
   db: Db,
@@ -245,36 +247,11 @@ export async function getMonitorStats(
 
   const window: Interval = { start: now.getTime() - RANGE_MS[query.range], end: now.getTime() };
   const timeZone = monitor.timezone ?? 'UTC';
-  const [incidentRows, pauseRows] = await Promise.all([
-    db
-      .selectFrom('incidents')
-      .select(['started_at', 'resolved_at'])
-      .where('monitor_id', '=', monitorId)
-      .where('started_at', '<', now)
-      .where((eb) => eb.or([eb('resolved_at', 'is', null), eb('resolved_at', '>', new Date(window.start))]))
-      .execute(),
-    db
-      .selectFrom('monitor_pauses')
-      .select(['paused_at', 'resumed_at'])
-      .where('monitor_id', '=', monitorId)
-      .where('paused_at', '<', now)
-      .where((eb) => eb.or([eb('resumed_at', 'is', null), eb('resumed_at', '>', new Date(window.start))]))
-      .execute(),
-  ]);
-  // Open incidents and pauses last until now.
-  const incidents = incidentRows.map((i) => ({
-    start: new Date(i.started_at).getTime(),
-    end: i.resolved_at ? new Date(i.resolved_at).getTime() : window.end,
-  }));
-  const excluded = pauseRows.map((p) => ({
-    start: new Date(p.paused_at).getTime(),
-    end: p.resumed_at ? new Date(p.resumed_at).getTime() : window.end,
-  }));
+  const inputs = await loadUptimeInputs(db, userId, [monitorId], new Date(window.start), now);
+  const { incidents, excluded } = inputs.get(monitorId) ?? { incidents: [], excluded: [] };
   const createdAt = new Date(monitor.created_at).getTime();
   const uptime = computeUptime({ window, createdAt, incidents, excluded });
-  const resolved = incidentRows
-    .filter((i) => i.resolved_at !== null)
-    .map((i) => ({ start: new Date(i.started_at).getTime(), end: new Date(i.resolved_at!).getTime() }));
+  const resolved = incidents.filter((i) => !i.open);
   const days = zonedDays(window, timeZone).map((d) => {
     const u = computeUptime({ window: d, createdAt, incidents, excluded });
     return { day: d.day, uptime: u.uptime, downtimeMs: u.downtimeMs };
@@ -340,11 +317,9 @@ export async function getMonitorStats(
     downtimeMs: uptime.downtimeMs,
     observedMs: uptime.observedMs,
     errorBudget: { target: query.target, ...errorBudget(query.target, uptime) },
-    incidents: incidentRows.length,
+    incidents: incidents.length,
     mttrMs: round(mttr(resolved)),
-    mtbfMs: round(
-      mtbf({ observedMs: uptime.observedMs, downtimeMs: uptime.downtimeMs, incidents: incidentRows.length }),
-    ),
+    mtbfMs: round(mtbf({ observedMs: uptime.observedMs, downtimeMs: uptime.downtimeMs, incidents: incidents.length })),
     checks,
     latency,
     apdex: score === null ? null : { score, rating: apdexRating(score), thresholdMs: apdexT },

@@ -16,9 +16,9 @@ type DueReminder = {
 
 /**
  * The reminders job (section M6 step 8), run every minute inside the job's transaction. Picks open
- * incidents whose "down" alert was written, not acknowledged, not in maintenance, on monitors that are
- * being checked and want reminders, once `reminder_minutes` have passed since the last reminder (or the
- * confirmation). SKIP LOCKED keeps two runs from reminding twice. Returns how many reminders it wrote.
+ * incidents whose "down" alert was written, not acknowledged, not in maintenance (flagged at the start, or
+ * inside a window now), on monitors that are being checked and want reminders, once `reminder_minutes` have
+ * passed since the last reminder (or the confirmation). SKIP LOCKED keeps two runs from reminding twice. Returns how many reminders it wrote.
  */
 export async function sendDueReminders(trx: Db, now: Date): Promise<number> {
   const { rows } = await sql<DueReminder>`
@@ -28,6 +28,13 @@ export async function sendDueReminders(trx: Db, now: Date): Promise<number> {
     WHERE i.resolved_at IS NULL
       AND i.acknowledged_at IS NULL
       AND NOT i.in_maintenance
+      -- An outage that began before a window isn't flagged, but it isn't worth a reminder during one (M10).
+      AND NOT EXISTS (
+        SELECT 1 FROM maintenance_windows w
+        WHERE w.user_id = i.user_id
+          AND (w.monitor_id IS NULL OR w.monitor_id = i.monitor_id)
+          AND w.starts_at <= ${now} AND w.ends_at > ${now}
+      )
       AND NOT m.is_paused
       AND m.suspended_reason IS NULL
       AND m.reminder_minutes IS NOT NULL

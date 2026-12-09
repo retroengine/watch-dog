@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
-import { BellIcon, FlagIcon, GearIcon, GridIcon, MenuIcon } from '~/components/icons';
+import { BellIcon, FlagIcon, GearIcon, GlobeIcon, GridIcon, MenuIcon, WrenchIcon } from '~/components/icons';
 import { Logo } from '~/components/logo';
 import { ThemeToggle } from '~/components/theme-toggle';
 import { Button, ErrorState, Skeleton } from '~/components/ui';
@@ -15,6 +15,8 @@ const NAV = [
   { to: '/dashboard', label: 'Dashboard', Icon: GridIcon },
   { to: '/incidents', label: 'Incidents', Icon: FlagIcon },
   { to: '/channels', label: 'Alert channels', Icon: BellIcon },
+  { to: '/maintenance', label: 'Maintenance', Icon: WrenchIcon },
+  { to: '/status-pages', label: 'Status pages', Icon: GlobeIcon },
   { to: '/settings', label: 'Settings', Icon: GearIcon },
 ];
 
@@ -93,7 +95,9 @@ function Shell({ email }: { email: string }) {
                   to={to}
                   className={({ isActive }) =>
                     `flex items-center gap-3 rounded-lg px-3 py-2 text-sm ${
-                      isActive ? 'bg-accent-soft font-medium text-text' : 'text-muted hover:bg-surface-2 hover:text-text'
+                      isActive
+                        ? 'bg-accent-soft font-medium text-text'
+                        : 'text-muted hover:bg-surface-2 hover:text-text'
                     }`
                   }
                 >

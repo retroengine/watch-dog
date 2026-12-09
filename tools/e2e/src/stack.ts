@@ -122,6 +122,10 @@ export async function startStack({ fresh }: { fresh: boolean }): Promise<() => v
     start('worker', ['--filter', '@watchdog/worker', 'exec', ...tsx, 'src/main.ts'], workerEnv),
     start('web', ['--filter', '@watchdog/web', 'exec', 'react-router', 'dev', '--port', String(WEB_PORT), '--strictPort'], {
       API_ORIGIN: API_URL,
+      // Public build settings (M10), passed through when set: VITE_STATUS_SLUG shows the landing widget.
+      ...Object.fromEntries(
+        ['VITE_STATUS_SLUG', 'VITE_SITE_URL'].flatMap((k) => (process.env[k] ? [[k, process.env[k]]] : [])),
+      ),
     }),
   ];
   const stop = () => {
