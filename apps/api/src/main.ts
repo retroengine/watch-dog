@@ -3,6 +3,8 @@ import { createDb } from '@watchdog/db';
 import { createApp } from './app';
 import { createAuth } from './auth';
 import { loadEnv } from './env';
+import { createEventsHub } from './live/events-hub';
+import { listenForEvents } from './live/listen-events';
 import { createLogger } from './logger';
 import { buildSecurity } from './security';
 
@@ -12,8 +14,10 @@ const { db, pool } = createDb(env.DATABASE_URL);
 const mailer = createSmtpMailer({ smtpUrl: env.SMTP_URL, fromAccount: env.EMAIL_FROM_ACCOUNT });
 const auth = createAuth({ pool, db, env, mailer, logger });
 const { keys, targetPolicy } = buildSecurity(env);
+const events = createEventsHub();
+const listener = listenForEvents(env.DATABASE_URL, events, logger);
 
-const server = createApp({ db, env, logger, auth, keys, targetPolicy }).listen(env.PORT, () =>
+const server = createApp({ db, env, logger, auth, keys, targetPolicy, events }).listen(env.PORT, () =>
   logger.info(`api listening on :${env.PORT}`),
 );
 
@@ -22,6 +26,9 @@ function stop(signal: string) {
   if (stopping) return;
   stopping = true;
   logger.info({ signal }, 'shutting down');
+  // Open SSE streams never finish by themselves; end them so server.close() can complete.
+  events.close();
+  void listener.stop();
   // Stop accepting connections and let in-flight requests finish; force-close stragglers after 10 s.
   const force = setTimeout(() => server.closeAllConnections(), 10_000);
   force.unref();

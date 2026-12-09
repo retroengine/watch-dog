@@ -7,3 +7,4 @@ export * from './schemas/monitor';
 export * from './time-zones';
 export * from './schemas/channel';
 export * from './schemas/stats';
+export * from './schemas/events';

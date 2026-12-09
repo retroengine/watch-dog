@@ -1,5 +1,6 @@
-import { HttpConfig, worstCaseDetectSeconds, type MonitorDto, type MonitorStatus } from '@watchdog/shared';
+import { Certificate, HttpConfig, LastCheck, worstCaseDetectSeconds, type MonitorDto, type MonitorStatus } from '@watchdog/shared';
 import { maskHeaders, parseStoredSecrets } from '../crypto';
+import type { z } from 'zod';
 import type { MonitorRow } from './types';
 
 /** The only function that decides what of a monitor leaves the server. Secret values never do. */
@@ -29,6 +30,8 @@ export function toMonitorDto(row: MonitorRow, channelIds: string[] = []): Monito
     isPaused: row.is_paused,
     degraded: row.degraded,
     lastCheckedAt: row.last_checked_at?.toISOString() ?? null,
+    lastCheck: parsedOrNull(LastCheck, row.last_check_summary),
+    certificate: parsedOrNull(Certificate, row.ssl_info),
     nextCheckAt: row.next_check_at.toISOString(),
     config: storedConfig(row.config),
     secretHeaders: maskHeaders(parseStoredSecrets(row.secrets_encrypted)),
@@ -41,4 +44,13 @@ export function toMonitorDto(row: MonitorRow, channelIds: string[] = []): Monito
 /** The validated HTTP config from the stored JSON, without bookkeeping fields such as secretHeaderNames. */
 export function storedConfig(json: unknown): HttpConfig {
   return HttpConfig.parse(typeof json === 'object' && json !== null ? json : {});
+}
+
+/**
+ * Stored JSON the worker wrote, if it still has the shape the UI expects; a row from an older worker reads as
+ * null. Zod strips unknown keys, so only the listed fields ever leave the server.
+ */
+function parsedOrNull<T>(schema: z.ZodType<T>, json: unknown): T | null {
+  const result = schema.safeParse(json);
+  return result.success ? result.data : null;
 }

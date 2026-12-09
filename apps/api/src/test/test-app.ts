@@ -6,6 +6,7 @@ import pino from 'pino';
 import { inject } from 'vitest';
 import { createApp } from '../app';
 import { createAuth, type Auth } from '../auth';
+import { createEventsHub, type EventsHub } from '../live/events-hub';
 import { loadEnv } from '../env';
 import { buildSecurity } from '../security';
 import type { Logger } from '../logger';
@@ -40,6 +41,8 @@ export type BuiltApp = {
   db: Db;
   auth: Auth;
   keys: KeyRing;
+  /** The live-updates hub, with no LISTEN connection unless a test adds one. */
+  events: EventsHub;
   /** Every email the app "sent", newest last. */
   sent: SentEmail[];
   destroy: () => Promise<void>;
@@ -49,13 +52,19 @@ export type BuiltApp = {
 export function buildApp(
   databaseUrl: string,
   logger: Logger = silentLogger,
-  options: { rateLimitPerMinute?: number; linkRateLimitPerMinute?: number; allowPrivateTargets?: boolean } = {},
+  options: {
+    rateLimitPerMinute?: number;
+    linkRateLimitPerMinute?: number;
+    allowPrivateTargets?: boolean;
+    livePingMs?: number;
+  } = {},
 ): BuiltApp {
   const env = testEnv(databaseUrl, options.allowPrivateTargets ? { ALLOW_PRIVATE_TARGETS: 'true' } : {});
   const { keys, targetPolicy } = buildSecurity(env, [OWN_DOMAIN]);
   const { db, pool } = createDb(databaseUrl);
   const mailer = createMemoryMailer();
   const auth = createAuth({ pool, db, env, mailer, logger });
+  const events = createEventsHub();
   const app = createApp({
     db,
     env,
@@ -63,10 +72,23 @@ export function buildApp(
     auth,
     keys,
     targetPolicy,
+    events,
+    livePingMs: options.livePingMs,
     rateLimitPerMinute: options.rateLimitPerMinute,
     linkRateLimitPerMinute: options.linkRateLimitPerMinute,
   });
-  return { app, db, auth, keys, sent: mailer.sent, destroy: () => db.destroy() };
+  return {
+    app,
+    db,
+    auth,
+    keys,
+    events,
+    sent: mailer.sent,
+    destroy: async () => {
+      events.close();
+      await db.destroy();
+    },
+  };
 }
 
 export type TestApp = BuiltApp & { testDb: TestDatabase; close: () => Promise<void> };

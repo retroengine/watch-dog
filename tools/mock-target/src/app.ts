@@ -166,8 +166,16 @@ export function createMockApp(state: MockState) {
   });
 
   app.post('/control/site/:name', (req: Request, res: Response) => {
+    // {"up": false} or {"state": "down"} (the form section M9's "Try it yourself" uses).
     const body: unknown = req.body;
-    const up = typeof body === 'object' && body !== null && 'up' in body ? Boolean(body.up) : true;
+    const up =
+      typeof body !== 'object' || body === null
+        ? true
+        : 'state' in body
+          ? body.state !== 'down'
+          : 'up' in body
+            ? Boolean(body.up)
+            : true;
     state.sites.set(req.params.name as string, up);
     res.json({ name: req.params.name, up });
   });

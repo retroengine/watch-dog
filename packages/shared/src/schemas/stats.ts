@@ -70,3 +70,16 @@ export type MonitorStatsDto = {
   /** Uptime per day in the viewer's time zone, oldest first (the uptime bars). */
   days: Array<{ day: string; uptime: number | null; downtimeMs: number }>;
 };
+
+/** The ranges the dashboard's summary cards show. */
+export const SUMMARY_RANGES = ['24h', '7d', '30d'] as const;
+export type SummaryRange = (typeof SUMMARY_RANGES)[number];
+
+/**
+ * Overall uptime across all of a user's monitors: 1 − total downtime ÷ total observed time, so a monitor
+ * paused or created part-way through counts only for the time it was watched. Null with nothing observed.
+ */
+export type UptimeSummaryDto = {
+  uptime: Record<SummaryRange, number | null>;
+  monitors: number;
+};

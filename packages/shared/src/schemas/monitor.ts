@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { FailureReason } from '../failure-reasons';
+import { FAILURE_REASONS, type FailureReason } from '../failure-reasons';
 
 export const HTTP_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
 export const JSON_OPS = [
@@ -149,6 +149,19 @@ export function keepProvided(parsed: UpdateMonitorInput, raw: unknown): UpdateMo
   return out as UpdateMonitorInput;
 }
 
+/**
+ * The add and edit form (section M9 step 6): the create shape, except that a secret header's value may be
+ * null, meaning "keep the stored value" (editing only; the form never receives stored values).
+ */
+export const MonitorForm = MonitorFields.extend({
+  secretHeaders: z
+    .array(z.object({ name: HeaderName, value: HeaderValue.nullable() }))
+    .max(10)
+    .default([]),
+}).superRefine(noDuplicateHeaderNames);
+export type MonitorFormInput = z.input<typeof MonitorForm>;
+export type MonitorFormValues = z.output<typeof MonitorForm>;
+
 export const MonitorTestRunRequest = z.object({ kind: z.literal('monitor'), monitor: CreateMonitor }).strict();
 export type MonitorTestRunInput = z.infer<typeof MonitorTestRunRequest>;
 /** A channel test (section M7 step 9): the worker sends a test message through the channel. */
@@ -157,6 +170,27 @@ export const TestRunRequest = z.discriminatedUnion('kind', [MonitorTestRunReques
 export type TestRunRequestInput = z.infer<typeof TestRunRequest>;
 
 export type MaskedHeader = { name: string; value: string };
+
+/** The latest check in brief, kept on the monitor row for list views (section 10, `last_check_summary`). */
+export const LastCheck = z.object({
+  ok: z.boolean(),
+  slow: z.boolean(),
+  reason: z.enum(FAILURE_REASONS).nullable(),
+  statusCode: z.number().int().nullable(),
+  totalMs: z.number().int().nullable(),
+  checkedAt: z.iso.datetime(),
+});
+export type LastCheck = z.infer<typeof LastCheck>;
+
+/** The certificate the latest HTTPS check saw (`ssl_info`): enough for the certificate card, nothing secret. */
+export const Certificate = z.object({
+  protocol: z.string().nullable(),
+  validFrom: z.iso.datetime(),
+  validTo: z.iso.datetime(),
+  issuer: z.string(),
+  subjectAltName: z.string(),
+});
+export type Certificate = z.infer<typeof Certificate>;
 
 export type MonitorDto = {
   id: string;
@@ -178,6 +212,8 @@ export type MonitorDto = {
   isPaused: boolean;
   degraded: boolean;
   lastCheckedAt: string | null;
+  lastCheck: LastCheck | null;
+  certificate: Certificate | null;
   nextCheckAt: string;
   config: HttpConfig;
   secretHeaders: MaskedHeader[];

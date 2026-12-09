@@ -1,16 +1,118 @@
 @import 'tailwindcss';
 
-@theme {
-  --font-sans:
-    'Inter', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol',
-    'Noto Color Emoji';
+/* Dark mode follows data-theme on <html>, set before first paint from the saved choice or the OS (root.tsx). */
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
+/*
+ * Design tokens (section M9 step 10). Every colour is a variable, so one set of utility classes serves both
+ * themes. Status colours are kept for status only and always appear next to an icon and a word.
+ * Contrast: text and status colours are at least 4.5:1 on --surface and --bg in both themes.
+ */
+:root {
+  color-scheme: light;
+  --bg: #f5f4ef;
+  --surface: #ffffff;
+  --surface-2: #eeece5;
+  --border: #d9d6cc;
+  --text: #16161b;
+  --muted: #5a5a63;
+  --accent: #5136e0;
+  --accent-fg: #ffffff;
+  --accent-soft: #ebe7ff;
+  --up: #11743f;
+  --up-soft: #e2f4e9;
+  --down: #bf1f1c;
+  --down-soft: #fce6e4;
+  --warn: #8f5300;
+  --warn-soft: #fbefd9;
+  --idle: #5f6371;
+  --idle-soft: #eceef2;
+  --chart-1: #5136e0;
+  --chart-2: #d0690f;
+  --chart-3: #0f8a8a;
+  --chart-4: #b4398c;
+  --chart-5: #6b7280;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0c0e13;
+  --surface: #14171f;
+  --surface-2: #1b1f2b;
+  --border: #2a2f3e;
+  --text: #ebecf2;
+  --muted: #a0a5b6;
+  --accent: #a596ff;
+  --accent-fg: #0c0e13;
+  --accent-soft: #252046;
+  --up: #52d18f;
+  --up-soft: #13281e;
+  --down: #ff7a72;
+  --down-soft: #331618;
+  --warn: #f3bb4f;
+  --warn-soft: #2e2412;
+  --idle: #9ba1b3;
+  --idle-soft: #1e2230;
+  --chart-1: #a596ff;
+  --chart-2: #f39a4b;
+  --chart-3: #4fc9c9;
+  --chart-4: #e07ac2;
+  --chart-5: #9ca3af;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-border: var(--border);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-soft: var(--accent-soft);
+  --color-up: var(--up);
+  --color-up-soft: var(--up-soft);
+  --color-down: var(--down);
+  --color-down-soft: var(--down-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-idle: var(--idle);
+  --color-idle-soft: var(--idle-soft);
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Code', 'JetBrains Mono', Menlo, Consolas, monospace;
 }
 
 html,
 body {
-  @apply bg-white dark:bg-gray-950;
+  background: var(--bg);
+  color: var(--text);
+}
 
-  @media (prefers-color-scheme: dark) {
-    color-scheme: dark;
+body {
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Numbers line up in tables and cards. */
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Visible focus for keyboard users, never for mouse clicks. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

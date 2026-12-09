@@ -378,3 +378,50 @@ describe('updates and state', () => {
     expect(pauses[0]!.resumed_at).not.toBeNull();
   });
 });
+
+describe('the last check in list views', () => {
+  it('shows the latest check and certificate as stored, and null before the first check or for an unreadable one', async () => {
+    const { agent } = await createSignedInAgent(t);
+    const first = (await create(agent, minimal())).body.id as string;
+    const second = (await create(agent, minimal())).body.id as string;
+    const third = (await create(agent, minimal())).body.id as string;
+    const summary = {
+      ok: false,
+      slow: false,
+      reason: 'status',
+      statusCode: 503,
+      totalMs: 412,
+      checkedAt: '2026-12-09T10:00:00.000Z',
+    };
+    const certificate = {
+      protocol: 'TLSv1.3',
+      validFrom: '2026-10-01T00:00:00.000Z',
+      validTo: '2026-12-30T00:00:00.000Z',
+      issuer: "Let's Encrypt R11",
+      subjectAltName: 'DNS:shop.example',
+    };
+    await t.db
+      .updateTable('monitors')
+      .set({
+        last_check_summary: JSON.stringify(summary),
+        ssl_info: JSON.stringify({ ...certificate, fingerprint256: 'AB:CD' }),
+      })
+      .where('id', '=', first)
+      .execute();
+    await t.db
+      .updateTable('monitors')
+      .set({ last_check_summary: JSON.stringify({ ok: 'maybe' }) })
+      .where('id', '=', third)
+      .execute();
+
+    const list = (await agent.get('/api/v1/monitors')).body.items as { id: string; lastCheck: unknown }[];
+    const byId = new Map(list.map((m) => [m.id, m.lastCheck]));
+    expect(byId.get(first)).toEqual(summary);
+    expect(byId.get(second)).toBeNull();
+    expect(byId.get(third)).toBeNull();
+    const one = (await agent.get(`/api/v1/monitors/${first}`)).body;
+    expect(one.lastCheck).toEqual(summary);
+    expect(one.certificate).toEqual(certificate); // only the listed fields leave the server
+    expect(list.find((m) => m.id === second)).toMatchObject({ certificate: null });
+  });
+});

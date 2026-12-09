@@ -5,6 +5,7 @@ import express, { type Express } from 'express';
 import { pinoHttp } from 'pino-http';
 import type { Auth } from './auth';
 import type { Env } from './env';
+import type { EventsHub } from './live/events-hub';
 import type { Logger } from './logger';
 import { authBodyLimit } from './middleware/auth-body-limit';
 import { forwardClientIp } from './middleware/client-ip';
@@ -15,6 +16,7 @@ import { userRateLimit } from './middleware/rate-limit';
 import { requestId } from './middleware/request-id';
 import { requireUser } from './middleware/require-user';
 import { channelsRouter } from './routes/channels';
+import { eventsRouter } from './routes/events';
 import { healthRouter } from './routes/health';
 import { incidentsRouter } from './routes/incidents';
 import { linksRouter } from './routes/links';
@@ -30,6 +32,10 @@ export type AppDeps = {
   auth: Auth;
   keys: KeyRing;
   targetPolicy: TargetPolicy;
+  /** Live updates: fed by one LISTEN connection in main.ts (section M9 step 1). */
+  events: EventsHub;
+  /** SSE keep-alive comment interval (default 25 s); tests shorten it. */
+  livePingMs?: number;
   /** Per-user requests per minute on /api/v1 (default 300); tests lower it. */
   rateLimitPerMinute?: number;
   /** Per-IP requests per minute on the signed-link endpoints (default 30). */
@@ -74,6 +80,7 @@ export function createApp(deps: AppDeps): Express {
     statsRouter(deps),
     channelsRouter(deps),
     testRunsRouter(deps),
+    eventsRouter(deps),
   );
 
   app.use(notFound);

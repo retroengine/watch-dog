@@ -17,3 +17,27 @@ jobs:
       # GitHub's Ubuntu runners include Docker, so Testcontainers works here from M2.
       - run: pnpm test
       - run: pnpm build
+
+  # Section M9: the outage flow through the real system in a real browser (tools/e2e).
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: docker compose up -d --wait
+      - run: pnpm --filter @watchdog/e2e exec playwright install --with-deps chromium
+      - run: pnpm --filter @watchdog/e2e e2e
+        env:
+          CI: 'true'
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-results
+          path: |
+            tools/e2e/test-results
+            tools/e2e/playwright-report
