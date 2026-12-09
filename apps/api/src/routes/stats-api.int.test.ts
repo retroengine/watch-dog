@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { bucketIndex, rollupDays, rollupHours, WATERMARKS } from '@watchdog/core';
 import { seedChecks, type SeededCheck } from '@watchdog/seed';
-import type { MonitorStatsDto } from '@watchdog/shared';
+import type { MonitorStatsDto, UptimeSummaryDto } from '@watchdog/shared';
 import type { Agent } from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createSignedInAgent } from '../test/sign-in';
@@ -189,5 +190,70 @@ describe('GET /monitors/:id/stats', () => {
     expect((await other.agent.get(`/api/v1/monitors/${other.monitorId}/stats`).query({ target: '0.5' })).status).toBe(
       400,
     );
+  });
+});
+
+describe('GET /stats/summary', () => {
+  it('adds downtime and observed time across monitors, so a newer or paused monitor counts only while watched', async () => {
+    const { agent, userId } = await createSignedInAgent(t);
+    const make = async (createdAt: Date) => {
+      const res = await agent
+        .post('/api/v1/monitors')
+        .set('origin', APP_URL)
+        .send({ name: 'Site', type: 'http', url: `https://site-${randomUUID().slice(0, 8)}.example/` });
+      await t.db.updateTable('monitors').set({ created_at: createdAt }).where('id', '=', res.body.id).execute();
+      return res.body.id as string;
+    };
+    const now = Date.now();
+    // Old: watched for 10 days, down for one hour two hours ago.
+    const old = await make(new Date(now - 10 * DAY));
+    await t.db
+      .insertInto('incidents')
+      .values({
+        monitor_id: old,
+        user_id: userId,
+        cause: 'timeout',
+        started_at: new Date(now - 2 * HOUR),
+        confirmed_at: new Date(now - 2 * HOUR),
+        resolved_at: new Date(now - HOUR),
+      })
+      .execute();
+    // New: created 12 hours ago, paused for 2 of them, never down.
+    const fresh = await make(new Date(now - 12 * HOUR));
+    await t.db
+      .insertInto('monitor_pauses')
+      .values({ monitor_id: fresh, paused_at: new Date(now - 6 * HOUR), resumed_at: new Date(now - 4 * HOUR) })
+      .execute();
+    // Someone else's outage must not count.
+    const other = await signedInMonitor();
+    await t.db
+      .insertInto('incidents')
+      .values({
+        monitor_id: other.monitorId,
+        user_id: other.userId,
+        cause: 'timeout',
+        started_at: new Date(now - 3 * HOUR),
+        confirmed_at: new Date(now - 3 * HOUR),
+        resolved_at: null,
+      })
+      .execute();
+
+    const res = await agent.get('/api/v1/stats/summary');
+
+    expect(res.status).toBe(200);
+    // Refetched after every live event, so the browser must not answer from its cache.
+    expect(res.headers['cache-control']).toBe('private, no-cache');
+    const body = res.body as UptimeSummaryDto;
+    expect(body.monitors).toBe(2);
+    // Observed: old 24 h + new 10 h; averaging the two percentages would give 1 − (1/24)/2 instead.
+    expect(body.uptime['24h']).toBeCloseTo(1 - 1 / 34, 6);
+    expect(body.uptime['7d']).toBeCloseTo(1 - 1 / (7 * 24 + 10), 6);
+    expect(body.uptime['30d']).toBeCloseTo(1 - 1 / (10 * 24 + 10), 6);
+  });
+
+  it('is null for every range when the user has no monitors', async () => {
+    const { agent } = await createSignedInAgent(t);
+    const res = await agent.get('/api/v1/stats/summary');
+    expect(res.body).toEqual({ uptime: { '24h': null, '7d': null, '30d': null }, monitors: 0 });
   });
 });
