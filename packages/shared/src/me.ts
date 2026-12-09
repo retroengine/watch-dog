@@ -44,3 +44,20 @@ export type MeDto = {
     statusPages: { used: number; allowed: number };
   };
 };
+
+/** Matches Better Auth's minPasswordLength (apps/api/src/auth.ts), so the form says what the server will. */
+export const Password = z.string().min(10, 'Use at least 10 characters').max(128, 'Use at most 128 characters');
+
+export const SignUpForm = z.object({ name: UserName, email: z.email('Enter a valid email address'), password: Password });
+export type SignUpForm = z.infer<typeof SignUpForm>;
+
+export const SignInForm = z.object({
+  email: z.email('Enter a valid email address'),
+  password: z.string().min(1, 'Enter your password'),
+});
+export type SignInForm = z.infer<typeof SignInForm>;
+
+export const ResetPasswordForm = z
+  .object({ password: Password, confirm: z.string() })
+  .refine((v) => v.password === v.confirm, { path: ['confirm'], message: 'The passwords do not match' });
+export type ResetPasswordForm = z.infer<typeof ResetPasswordForm>;
