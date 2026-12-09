@@ -1,0 +1,259 @@
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type {
+  AlertFeedbackInfoDto,
+  ChannelDto,
+  CheckDto,
+  CreateChannelInput,
+  CreatedChannelDto,
+  CreateMonitorInput,
+  IncidentDetailDto,
+  IncidentDto,
+  MeDto,
+  MonitorDto,
+  MonitorStatsDto,
+  StatsRange,
+  TelegramLinkDto,
+  TestRunDto,
+  TestRunRequestInput,
+  UpdateChannelInput,
+  UpdateMeInput,
+  UpdateMonitorInput,
+  UptimeSummaryDto,
+} from '@watchdog/shared';
+import { api, queryKeys } from './api';
+
+type Page<T> = { items: T[]; nextCursor: string | null };
+
+// Every endpoint the app uses is wrapped here (section M9 code style): no fetch in components.
+
+/* ---------- account ---------- */
+
+export function useMe() {
+  return useQuery({ queryKey: queryKeys.me, queryFn: () => api<MeDto>('/api/v1/me'), retry: false });
+}
+
+export function useUpdateMe() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: UpdateMeInput) => api<MeDto>('/api/v1/me', { method: 'PATCH', json: input }),
+    onSuccess: (me) => {
+      qc.setQueryData(queryKeys.me, me);
+      // Uptime bars and times follow the profile's time zone.
+      void qc.invalidateQueries({ queryKey: queryKeys.monitors });
+    },
+  });
+}
+
+export function useDeleteMe() {
+  return useMutation({
+    mutationFn: () => api<void>('/api/v1/me', { method: 'DELETE', json: { confirm: 'DELETE' } }),
+  });
+}
+
+/* ---------- monitors ---------- */
+
+/** The monitor list. Live events invalidate it; the 60 s refetch is the safety net (section M9 step 5). */
+export function useMonitors() {
+  return useQuery({
+    queryKey: queryKeys.monitors,
+    queryFn: () => api<Page<MonitorDto>>('/api/v1/monitors').then((p) => p.items),
+    refetchInterval: 60_000,
+  });
+}
+
+export function useMonitor(id: string) {
+  return useQuery({ queryKey: queryKeys.monitor(id), queryFn: () => api<MonitorDto>(`/api/v1/monitors/${id}`) });
+}
+
+export function useStats(id: string, range: StatsRange) {
+  return useQuery({
+    queryKey: queryKeys.stats(id, range),
+    queryFn: () => api<MonitorStatsDto>(`/api/v1/monitors/${id}/stats?range=${range}`),
+    placeholderData: keepPreviousData, // switching ranges keeps the old chart until the new one arrives
+  });
+}
+
+export function useChecks(id: string) {
+  return useQuery({
+    queryKey: queryKeys.checks(id),
+    queryFn: () => api<Page<CheckDto>>(`/api/v1/monitors/${id}/checks?limit=20`),
+  });
+}
+
+export function useMonitorIncidents(id: string) {
+  return useQuery({
+    queryKey: queryKeys.monitorIncidents(id),
+    queryFn: () => api<Page<IncidentDto>>(`/api/v1/monitors/${id}/incidents?limit=20`),
+  });
+}
+
+export function useSummary() {
+  return useQuery({ queryKey: queryKeys.summary, queryFn: () => api<UptimeSummaryDto>('/api/v1/stats/summary') });
+}
+
+/** After any change to a monitor: the list, its detail and the summary cards may all be stale. */
+function invalidateMonitor(qc: ReturnType<typeof useQueryClient>, id?: string) {
+  void qc.invalidateQueries({ queryKey: queryKeys.monitors, exact: true });
+  if (id) void qc.invalidateQueries({ queryKey: queryKeys.monitor(id) });
+  void qc.invalidateQueries({ queryKey: queryKeys.summary });
+  void qc.invalidateQueries({ queryKey: queryKeys.me });
+}
+
+export function useCreateMonitor() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateMonitorInput) => api<MonitorDto>('/api/v1/monitors', { method: 'POST', json: input }),
+    onSuccess: (m) => {
+      qc.setQueryData(queryKeys.monitor(m.id), m);
+      invalidateMonitor(qc);
+    },
+  });
+}
+
+export function useUpdateMonitor(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: UpdateMonitorInput) =>
+      api<MonitorDto>(`/api/v1/monitors/${id}`, { method: 'PATCH', json: input }),
+    onSuccess: (m) => {
+      qc.setQueryData(queryKeys.monitor(id), m);
+      invalidateMonitor(qc, id);
+    },
+  });
+}
+
+export function useDeleteMonitor(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<void>(`/api/v1/monitors/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      qc.removeQueries({ queryKey: queryKeys.monitor(id) });
+      invalidateMonitor(qc);
+    },
+  });
+}
+
+export function usePauseMonitor(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (pause: boolean) =>
+      api<MonitorDto>(`/api/v1/monitors/${id}/${pause ? 'pause' : 'resume'}`, { method: 'POST' }),
+    onSuccess: (m) => {
+      qc.setQueryData(queryKeys.monitor(id), m);
+      invalidateMonitor(qc, id);
+    },
+  });
+}
+
+/* ---------- test runs ---------- */
+
+export function useStartTestRun() {
+  return useMutation({
+    mutationFn: (input: TestRunRequestInput) =>
+      api<{ id: string; status: 'queued' }>('/api/v1/test-runs', { method: 'POST', json: input }),
+  });
+}
+
+/** Polls a test run every 500 ms until it is done (section 11.3), then stops. */
+export function useTestRun(id: string | null) {
+  return useQuery({
+    queryKey: queryKeys.testRun(id ?? ''),
+    queryFn: () => api<TestRunDto>(`/api/v1/test-runs/${id}`),
+    enabled: id !== null,
+    refetchInterval: (q) => {
+      const status = q.state.data?.status;
+      return status === 'done' || status === 'error' ? false : 500;
+    },
+  });
+}
+
+/* ---------- incidents ---------- */
+
+export function useIncidents(limit = 50) {
+  return useQuery({
+    queryKey: [...queryKeys.incidents, { limit }],
+    queryFn: () => api<Page<IncidentDto>>(`/api/v1/incidents?limit=${limit}`),
+  });
+}
+
+export function useIncident(id: string) {
+  return useQuery({ queryKey: queryKeys.incident(id), queryFn: () => api<IncidentDetailDto>(`/api/v1/incidents/${id}`) });
+}
+
+export function useAcknowledgeIncident(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<IncidentDto>(`/api/v1/incidents/${id}/acknowledge`, { method: 'POST' }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: queryKeys.incidents }),
+  });
+}
+
+/* ---------- channels ---------- */
+
+export function useChannels() {
+  return useQuery({
+    queryKey: queryKeys.channels,
+    queryFn: () => api<Page<ChannelDto>>('/api/v1/channels').then((p) => p.items),
+  });
+}
+
+export function useCreateChannel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateChannelInput) =>
+      api<CreatedChannelDto>('/api/v1/channels', { method: 'POST', json: input }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: queryKeys.channels }),
+  });
+}
+
+export function useTelegramLink() {
+  return useMutation({
+    mutationFn: (label: string) =>
+      api<TelegramLinkDto>('/api/v1/channels/telegram/link', { method: 'POST', json: { label } }),
+  });
+}
+
+export function useUpdateChannel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, patch }: { id: string; patch: UpdateChannelInput }) =>
+      api<ChannelDto>(`/api/v1/channels/${id}`, { method: 'PATCH', json: patch }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: queryKeys.channels }),
+  });
+}
+
+export function useDeleteChannel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api<void>(`/api/v1/channels/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.channels });
+      void qc.invalidateQueries({ queryKey: queryKeys.monitors });
+    },
+  });
+}
+
+/* ---------- signed-link pages (no session) ---------- */
+
+export function useVerifyChannel() {
+  return useMutation({
+    mutationFn: (token: string) =>
+      api<{ label: string }>('/api/v1/channels/verify', { method: 'POST', json: { token } }),
+  });
+}
+
+export function useAlertFeedbackInfo(token: string) {
+  return useQuery({
+    queryKey: ['alert-feedback', token],
+    queryFn: () => api<AlertFeedbackInfoDto>(`/api/v1/alerts/feedback?token=${encodeURIComponent(token)}`),
+    enabled: token !== '',
+    retry: false,
+  });
+}
+
+export function useSendAlertFeedback() {
+  return useMutation({
+    mutationFn: (input: { token: string; useful: boolean }) =>
+      api<void>('/api/v1/alerts/feedback', { method: 'POST', json: input }),
+  });
+}
