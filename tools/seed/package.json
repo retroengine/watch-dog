@@ -1,0 +1,18 @@
+{
+  "name": "@watchdog/seed",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "checks": "tsx --env-file-if-exists=../../.env src/cli/checks.ts",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@watchdog/core": "workspace:*",
+    "@watchdog/db": "workspace:*",
+    "kysely": "^0.29.9"
+  }
+}

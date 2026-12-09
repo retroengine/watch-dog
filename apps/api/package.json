@@ -24,9 +24,10 @@
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
+    "@types/pg": "^8.23.1",
     "@types/supertest": "^7.2.1",
+    "@watchdog/seed": "workspace:*",
     "pino-pretty": "^13.2.0",
-    "supertest": "^7.3.2",
-    "@types/pg": "^8.23.1"
+    "supertest": "^7.3.2"
   }
 }

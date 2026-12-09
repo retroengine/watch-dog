@@ -22,18 +22,43 @@ export async function runExclusive(db: Db, job: string, fn: (trx: Db) => Promise
   });
 }
 
-/** Runs the job once now, then on its UTC cron pattern. `protect` skips a run while the last one is going. */
+/**
+ * Like runExclusive, but with a session-level lock on one pinned connection and no transaction around `fn`,
+ * so every statement in it commits by itself (retention's batched deletes). The lock is released in
+ * `finally`, because the connection goes back to the pool; if the process dies, the closed connection
+ * releases it.
+ */
+export async function runExclusiveSession(db: Db, job: string, fn: (conn: Db) => Promise<void>): Promise<boolean> {
+  return db.connection().execute(async (conn) => {
+    const { rows } = await sql<{
+      locked: boolean;
+    }>`SELECT pg_try_advisory_lock(1, hashtext(${job})) AS locked`.execute(conn);
+    if (!rows[0]?.locked) return false;
+    try {
+      await fn(conn);
+    } finally {
+      await sql`SELECT pg_advisory_unlock(1, hashtext(${job}))`.execute(conn);
+    }
+    return true;
+  });
+}
+
+/**
+ * Runs the job once now, then on its UTC cron pattern. `protect` skips a run while the last one is going.
+ * `session: true` runs it outside a transaction (see runExclusiveSession).
+ */
 export function schedule(
   pattern: string,
   job: string,
   deps: JobDeps,
   fn: JobFn,
-  options: { runNow?: boolean } = {},
+  options: { runNow?: boolean; session?: boolean } = {},
 ): Cron {
+  const run = options.session ? runExclusiveSession : runExclusive;
   const tick = async () => {
     const started = performance.now();
     try {
-      const ran = await runExclusive(deps.db, job, (trx) => fn(trx, deps));
+      const ran = await run(deps.db, job, (trx) => fn(trx, deps));
       if (ran) deps.logger.info({ job, durationMs: Math.round(performance.now() - started) }, 'job finished');
     } catch (err) {
       deps.logger.error({ err, job }, 'job failed');

@@ -20,6 +20,7 @@ import { incidentsRouter } from './routes/incidents';
 import { linksRouter } from './routes/links';
 import { meRouter } from './routes/me';
 import { monitorsRouter } from './routes/monitors';
+import { statsRouter } from './routes/stats';
 import { testRunsRouter } from './routes/test-runs';
 
 export type AppDeps = {
@@ -70,6 +71,7 @@ export function createApp(deps: AppDeps): Express {
     meRouter(deps),
     monitorsRouter(deps),
     incidentsRouter(deps),
+    statsRouter(deps),
     channelsRouter(deps),
     testRunsRouter(deps),
   );

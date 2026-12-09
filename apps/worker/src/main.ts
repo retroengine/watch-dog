@@ -19,6 +19,8 @@ import { loadEnv } from './env';
 import { schedule } from './jobs/cron';
 import { ensurePartitions } from './jobs/partitions';
 import { remindersJob } from './jobs/reminders';
+import { retentionJob, testRunRetentionJob } from './jobs/retention';
+import { dailyRollupJob, hourlyRollupJob } from './jobs/rollups';
 import { createNotifier } from './notifier/notifier';
 import { startTelegramLinker } from './notifier/telegram-linker';
 
@@ -84,7 +86,24 @@ if (env.WORKER_ROLES.includes('jobs')) {
     runNow: true,
   });
   const reminders = schedule('* * * * *', 'reminders', { db, logger }, remindersJob);
-  running.push({ stop: async () => partitions.stop() }, { stop: async () => reminders.stop() });
+  // Rollups at five past the hour (late checks are in by then), the day's sum at 00:15, retention after it.
+  const hourly = schedule('5 * * * *', 'rollup-hourly', { db, logger }, (trx, d) => hourlyRollupJob(trx, d));
+  const daily = schedule('15 0 * * *', 'rollup-daily', { db, logger }, dailyRollupJob);
+  const retention = schedule('30 0 * * *', 'retention', { db, logger }, (conn, d) => retentionJob(conn, d), {
+    session: true,
+  });
+  const testRuns = schedule(
+    '20 * * * *',
+    'test-run-retention',
+    { db, logger },
+    (conn, d) => testRunRetentionJob(conn, d),
+    {
+      session: true,
+    },
+  );
+  running.push(
+    ...[partitions, reminders, hourly, daily, retention, testRuns].map((cron) => ({ stop: async () => cron.stop() })),
+  );
 }
 if (env.WORKER_ROLES.includes('notifier')) {
   const telegram = env.TELEGRAM_BOT_TOKEN ? { apiBase: env.TELEGRAM_API_BASE, token: env.TELEGRAM_BOT_TOKEN } : null;
