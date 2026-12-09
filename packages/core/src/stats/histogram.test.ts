@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { HISTOGRAM_SIZE, percentileFromHistogram, percentilesFromHistogram, sumHistograms } from './histogram';
+import {
+  bucketIndex,
+  HISTOGRAM_SIZE,
+  percentileFromHistogram,
+  percentilesFromHistogram,
+  sumHistograms,
+} from './histogram';
 
 const empty = () => new Array<number>(HISTOGRAM_SIZE).fill(0);
 
@@ -53,5 +59,11 @@ describe('percentilesFromHistogram', () => {
     expect(percentilesFromHistogram(hist).p95).not.toBeNull();
     hist[2] = 1000;
     expect(percentilesFromHistogram(hist).p99).not.toBeNull();
+  });
+});
+
+describe('bucketIndex', () => {
+  it('matches width_bucket: a value equal to a bound goes in the bucket above it', () => {
+    expect([0, 49, 50, 99, 100, 29_999, 30_000, 120_000].map(bucketIndex)).toEqual([0, 0, 1, 1, 2, 12, 13, 13]);
   });
 });

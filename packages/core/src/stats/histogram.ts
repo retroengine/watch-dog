@@ -5,6 +5,16 @@
 export const LATENCY_BUCKETS_MS = [50, 100, 200, 300, 500, 750, 1000, 1500, 2000, 3000, 5000, 10000, 30000] as const;
 export const HISTOGRAM_SIZE = LATENCY_BUCKETS_MS.length + 1;
 
+/**
+ * The bucket a latency falls in, exactly as PostgreSQL's `width_bucket(ms, bounds)` decides: bucket i holds
+ * [bound i−1, bound i), so 50 ms is in bucket 1, not 0. The rollups use width_bucket; tests use this.
+ */
+export function bucketIndex(ms: number): number {
+  let i = 0;
+  while (i < LATENCY_BUCKETS_MS.length && ms >= LATENCY_BUCKETS_MS[i]!) i++;
+  return i;
+}
+
 /** Fewer samples than this and the percentile rests on a handful of checks: show "not enough data". */
 export const MIN_SAMPLES = { p50: 1, p95: 100, p99: 1000 } as const;
 
