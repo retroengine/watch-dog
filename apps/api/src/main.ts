@@ -17,7 +17,7 @@ const { keys, targetPolicy } = buildSecurity(env);
 const events = createEventsHub();
 const listener = listenForEvents(env.DATABASE_URL, events, logger);
 
-const server = createApp({ db, env, logger, auth, keys, targetPolicy, events }).listen(env.PORT, () =>
+const server = createApp({ db, env, logger, auth, mailer, keys, targetPolicy, events }).listen(env.PORT, () =>
   logger.info(`api listening on :${env.PORT}`),
 );
 

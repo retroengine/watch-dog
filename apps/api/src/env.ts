@@ -47,6 +47,8 @@ const EnvSchema = z
         .regex(/^[A-Za-z0-9_]{5,32}$/)
         .optional(),
     ),
+    // Where contact-form messages are emailed (section M10 step 2). Empty: they are only stored.
+    CONTACT_INBOX: z.preprocess((v) => (v === '' ? undefined : v), z.email().optional()),
   })
   .superRefine((e, ctx) => {
     if (e.NODE_ENV !== 'production') return;

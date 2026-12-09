@@ -218,6 +218,8 @@ export type MonitorDto = {
   config: HttpConfig;
   secretHeaders: MaskedHeader[];
   channelIds: string[];
+  /** The badge's public id (M10), or null when the badge is off. */
+  publicId: string | null;
   createdAt: string;
   updatedAt: string;
 };

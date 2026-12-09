@@ -46,14 +46,17 @@ export async function ensureProfile(db: Db, userId: string, onCreate?: (trx: Db)
   };
 }
 
-/** What the account uses against its plan. Status pages are counted from M10. */
+/** What the account uses against its plan. */
 async function countUsage(db: Db, userId: string): Promise<{ monitors: number; statusPages: number }> {
-  const { count } = await db
-    .selectFrom('monitors')
-    .select((eb) => eb.fn.countAll<number>().as('count'))
-    .where('user_id', '=', userId)
-    .executeTakeFirstOrThrow();
-  return { monitors: count, statusPages: 0 };
+  const count = (table: 'monitors' | 'status_pages') =>
+    db
+      .selectFrom(table)
+      .select((eb) => eb.fn.countAll<string>().as('count'))
+      .where('user_id', '=', userId)
+      .executeTakeFirstOrThrow()
+      .then((r) => Number(r.count));
+  const [monitors, statusPages] = await Promise.all([count('monitors'), count('status_pages')]);
+  return { monitors, statusPages };
 }
 
 export async function getMe(db: Db, userId: string): Promise<MeDto> {

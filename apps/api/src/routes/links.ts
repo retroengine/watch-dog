@@ -14,7 +14,7 @@ export function linksRouter(deps: AppDeps): Router {
   const router = Router();
   const secret = deps.env.SIGNING_SECRET;
   // No session here, so the per-user limit can't apply; tokens are HMAC-checked before any query anyway.
-  const limit = ipRateLimit({ perMinute: deps.linkRateLimitPerMinute ?? 30 });
+  const limit = ipRateLimit({ limit: deps.linkRateLimitPerMinute ?? 30 });
 
   router.get('/alerts/feedback', limit, async (req, res) => {
     const { token } = parse(AlertFeedbackQuery, req.query);

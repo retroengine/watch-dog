@@ -36,6 +36,7 @@ export function toMonitorDto(row: MonitorRow, channelIds: string[] = []): Monito
     config: storedConfig(row.config),
     secretHeaders: maskHeaders(parseStoredSecrets(row.secrets_encrypted)),
     channelIds,
+    publicId: row.public_id,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };
