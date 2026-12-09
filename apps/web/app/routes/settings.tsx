@@ -10,6 +10,7 @@ import { isApiError } from '~/lib/api';
 import { formatTime } from '~/lib/format';
 import { useCurrentUser } from '~/lib/me-context';
 import { useDeleteMe, useUpdateMe } from '~/lib/queries';
+import { zoneList } from '~/lib/time-zones';
 
 export function meta() {
   return [{ title: 'Settings · Watchdog' }];
@@ -17,13 +18,6 @@ export function meta() {
 
 const ProfileForm = z.object({ name: UserName, timezone: z.string().min(1) });
 type ProfileForm = z.infer<typeof ProfileForm>;
-
-/** Every zone the browser knows, plus the ones some runtimes leave out of the list. */
-function zoneList(current: string): string[] {
-  const zones = new Set(typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []);
-  for (const z of ['UTC', 'Asia/Kolkata', current]) zones.add(z);
-  return [...zones].sort();
-}
 
 // Framework-required default export (section M9 step 9).
 export default function Settings() {

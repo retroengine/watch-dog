@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "react-router build",
+    "check:prerender": "tsx scripts/check-prerender.ts",
     "dev": "react-router dev",
     "typecheck": "react-router typegen && tsc"
   },

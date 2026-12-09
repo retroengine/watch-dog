@@ -1,6 +1,15 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   AlertFeedbackInfoDto,
+  BadgeDto,
+  ContactMessageInput,
+  CreateMaintenanceWindowInput,
+  CreateStatusPageInput,
+  MaintenanceWindowDto,
+  PublicStatusDto,
+  StatusPageDto,
+  UpdateMaintenanceWindowInput,
+  UpdateStatusPageInput,
   ChannelDto,
   CheckDto,
   CreateChannelInput,
@@ -177,7 +186,10 @@ export function useIncidents(limit = 50) {
 }
 
 export function useIncident(id: string) {
-  return useQuery({ queryKey: queryKeys.incident(id), queryFn: () => api<IncidentDetailDto>(`/api/v1/incidents/${id}`) });
+  return useQuery({
+    queryKey: queryKeys.incident(id),
+    queryFn: () => api<IncidentDetailDto>(`/api/v1/incidents/${id}`),
+  });
 }
 
 export function useAcknowledgeIncident(id: string) {
@@ -255,5 +267,134 @@ export function useSendAlertFeedback() {
   return useMutation({
     mutationFn: (input: { token: string; useful: boolean }) =>
       api<void>('/api/v1/alerts/feedback', { method: 'POST', json: input }),
+  });
+}
+
+/* ---------- maintenance windows (M10) ---------- */
+
+export function useMaintenanceWindows() {
+  return useQuery({
+    queryKey: queryKeys.maintenance,
+    queryFn: () => api<Page<MaintenanceWindowDto>>('/api/v1/maintenance-windows').then((p) => p.items),
+    // "Upcoming" turns into "active" by the clock, not by an event.
+    refetchInterval: 60_000,
+  });
+}
+
+/** Windows change uptime and status, so monitors and the summary refetch too. */
+function useInvalidateAfterMaintenance() {
+  const qc = useQueryClient();
+  return () => {
+    void qc.invalidateQueries({ queryKey: queryKeys.maintenance });
+    void qc.invalidateQueries({ queryKey: queryKeys.monitors });
+    void qc.invalidateQueries({ queryKey: queryKeys.summary });
+  };
+}
+
+export function useCreateMaintenanceWindow() {
+  const invalidate = useInvalidateAfterMaintenance();
+  return useMutation({
+    mutationFn: (input: CreateMaintenanceWindowInput) =>
+      api<MaintenanceWindowDto>('/api/v1/maintenance-windows', { method: 'POST', json: input }),
+    onSuccess: invalidate,
+  });
+}
+
+export function useUpdateMaintenanceWindow() {
+  const invalidate = useInvalidateAfterMaintenance();
+  return useMutation({
+    mutationFn: ({ id, ...patch }: UpdateMaintenanceWindowInput & { id: string }) =>
+      api<MaintenanceWindowDto>(`/api/v1/maintenance-windows/${id}`, { method: 'PATCH', json: patch }),
+    onSuccess: invalidate,
+  });
+}
+
+export function useDeleteMaintenanceWindow() {
+  const invalidate = useInvalidateAfterMaintenance();
+  return useMutation({
+    mutationFn: (id: string) => api<void>(`/api/v1/maintenance-windows/${id}`, { method: 'DELETE' }),
+    onSuccess: invalidate,
+  });
+}
+
+/* ---------- status pages (M10) ---------- */
+
+export function useStatusPages() {
+  return useQuery({
+    queryKey: queryKeys.statusPages,
+    queryFn: () => api<Page<StatusPageDto>>('/api/v1/status-pages').then((p) => p.items),
+  });
+}
+
+export function useStatusPage(id: string) {
+  return useQuery({
+    queryKey: queryKeys.statusPage(id),
+    queryFn: () => api<StatusPageDto>(`/api/v1/status-pages/${id}`),
+  });
+}
+
+export function useCreateStatusPage() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateStatusPageInput) =>
+      api<StatusPageDto>('/api/v1/status-pages', { method: 'POST', json: input }),
+    onSuccess: (page) => {
+      qc.setQueryData(queryKeys.statusPage(page.id), page);
+      void qc.invalidateQueries({ queryKey: queryKeys.statusPages });
+      void qc.invalidateQueries({ queryKey: queryKeys.me }); // usage counts
+    },
+  });
+}
+
+export function useUpdateStatusPage(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (patch: UpdateStatusPageInput) =>
+      api<StatusPageDto>(`/api/v1/status-pages/${id}`, { method: 'PATCH', json: patch }),
+    onSuccess: (page) => {
+      qc.setQueryData(queryKeys.statusPage(id), page);
+      void qc.invalidateQueries({ queryKey: queryKeys.statusPages });
+    },
+  });
+}
+
+export function useDeleteStatusPage(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<void>(`/api/v1/status-pages/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      qc.removeQueries({ queryKey: queryKeys.statusPage(id) });
+      void qc.invalidateQueries({ queryKey: queryKeys.statusPages });
+      void qc.invalidateQueries({ queryKey: queryKeys.me });
+    },
+  });
+}
+
+/* ---------- badges (M10) ---------- */
+
+export function useSetBadge(monitorId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (enabled: boolean) =>
+      api<BadgeDto>(`/api/v1/monitors/${monitorId}/badge`, { method: enabled ? 'POST' : 'DELETE' }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: queryKeys.monitor(monitorId) }),
+  });
+}
+
+/* ---------- public, no session (M10) ---------- */
+
+/** A published status page. The server caches it for 30 s, so polling faster would show nothing new. */
+export function usePublicStatus(slug: string) {
+  return useQuery({
+    queryKey: queryKeys.publicStatus(slug),
+    queryFn: () => api<PublicStatusDto>(`/api/v1/public/status/${encodeURIComponent(slug)}`),
+    refetchInterval: 60_000,
+    staleTime: 30_000,
+  });
+}
+
+export function useSendContactMessage() {
+  return useMutation({
+    mutationFn: (input: ContactMessageInput) => api<void>('/api/v1/contact', { method: 'POST', json: input }),
   });
 }

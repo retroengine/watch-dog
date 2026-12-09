@@ -29,7 +29,12 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
   const body: unknown = await res.json().catch(() => null);
   if (!res.ok) {
     const e = (body as ErrorBody | null)?.error;
-    throw new ApiError(res.status, e?.code ?? 'INTERNAL_ERROR', e?.message ?? 'Something went wrong', e?.fields ?? null);
+    throw new ApiError(
+      res.status,
+      e?.code ?? 'INTERNAL_ERROR',
+      e?.message ?? 'Something went wrong',
+      e?.fields ?? null,
+    );
   }
   return body as T;
 }
@@ -50,4 +55,8 @@ export const queryKeys = {
   incident: (id: string) => ['incidents', id] as const,
   channels: ['channels'] as const,
   testRun: (id: string) => ['test-runs', id] as const,
+  maintenance: ['maintenance-windows'] as const,
+  statusPages: ['status-pages'] as const,
+  statusPage: (id: string) => ['status-pages', id] as const,
+  publicStatus: (slug: string) => ['public-status', slug] as const,
 };

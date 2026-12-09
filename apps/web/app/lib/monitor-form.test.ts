@@ -39,6 +39,7 @@ const dto = (overrides: Partial<MonitorDto> = {}): MonitorDto => {
     config: base.config,
     secretHeaders: [{ name: 'Authorization', value: '••••4f2a' }],
     channelIds: [],
+    publicId: null,
     createdAt: '2026-12-01T00:00:00.000Z',
     updatedAt: '2026-12-01T00:00:00.000Z',
     ...overrides,

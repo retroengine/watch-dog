@@ -17,6 +17,8 @@ jobs:
       # GitHub's Ubuntu runners include Docker, so Testcontainers works here from M2.
       - run: pnpm test
       - run: pnpm build
+      # Section M10: every pre-rendered page was written with its title, and no signed-in page was.
+      - run: pnpm --filter @watchdog/web check:prerender
 
   # Section M9: the outage flow through the real system in a real browser (tools/e2e).
   e2e:

@@ -1,9 +1,25 @@
-import { index, layout, route, type RouteConfig } from '@react-router/dev/routes';
+import { index, layout, prefix, route, type RouteConfig } from '@react-router/dev/routes';
 
-// Section M9 step 2: a marketing layout (M10), an auth layout, an app layout that requires a user, and
-// public link pages that work without a session.
+// Section M9 step 2 and M10 step 1: a marketing layout (pre-rendered), an auth layout, an app layout that
+// requires a user, public link pages that work without a session, and public status pages (SPA only).
 export default [
-  index('routes/home.tsx'),
+  layout('routes/marketing-layout.tsx', [
+    index('routes/home.tsx'),
+    route('features', 'routes/features.tsx'),
+    route('pricing', 'routes/pricing.tsx'),
+    route('services', 'routes/services.tsx'),
+    route('bot', 'routes/bot.tsx'),
+    ...prefix('legal', [
+      route('terms', 'routes/legal-terms.tsx'),
+      route('privacy', 'routes/legal-privacy.tsx'),
+      route('acceptable-use', 'routes/legal-acceptable-use.tsx'),
+    ]),
+  ]),
+  route('robots.txt', 'routes/robots-txt.ts'),
+  route('sitemap.xml', 'routes/sitemap-xml.ts'),
+
+  // Not pre-rendered: loads through the SPA fallback and fetches the public API (section M10 step 5).
+  route('status/:slug', 'routes/public-status.tsx'),
 
   layout('routes/auth-layout.tsx', [
     route('sign-up', 'routes/sign-up.tsx'),
@@ -23,6 +39,9 @@ export default [
     route('incidents', 'routes/incidents.tsx'),
     route('incidents/:id', 'routes/incident-detail.tsx'),
     route('channels', 'routes/channels.tsx'),
+    route('maintenance', 'routes/maintenance.tsx'),
+    route('status-pages', 'routes/status-pages.tsx'),
+    route('status-pages/:id', 'routes/status-page-edit.tsx'),
     route('settings', 'routes/settings.tsx'),
   ]),
 
