@@ -92,6 +92,34 @@ export interface AuditLog {
   target_type: string;
 }
 
+export interface CheckRollupsDaily {
+  apdex_satisfied: number;
+  apdex_tolerating: number;
+  day: string;
+  failed: number;
+  latency_hist: number[];
+  max_ms: number | null;
+  min_ms: number | null;
+  monitor_id: string;
+  slow: number;
+  sum_ms: Int8;
+  total: number;
+}
+
+export interface CheckRollupsHourly {
+  apdex_satisfied: number;
+  apdex_tolerating: number;
+  failed: number;
+  hour: Timestamp;
+  latency_hist: number[];
+  max_ms: number | null;
+  min_ms: number | null;
+  monitor_id: string;
+  slow: number;
+  sum_ms: Int8;
+  total: number;
+}
+
 export interface Checks {
   checked_at: Timestamp;
   connect_ms: number | null;
@@ -273,6 +301,8 @@ export interface DB {
   alert_deliveries: AlertDeliveries;
   alert_events: AlertEvents;
   audit_log: AuditLog;
+  check_rollups_daily: CheckRollupsDaily;
+  check_rollups_hourly: CheckRollupsHourly;
   checks: Checks;
   incidents: Incidents;
   job_state: JobState;

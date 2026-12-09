@@ -4,6 +4,9 @@ import type { DB } from './schema.generated';
 
 // BIGINT and COUNT(*) arrive as strings by default; our values fit safely in a JS number (section 16.5).
 pg.types.setTypeParser(pg.types.builtins.INT8, (value) => Number(value));
+// DATE would become a Date at the *process's* local midnight (a day early in IST, when printed in UTC).
+// A calendar day has no time zone, so it stays the 'YYYY-MM-DD' string PostgreSQL sent.
+pg.types.setTypeParser(pg.types.builtins.DATE, (value) => value);
 
 export type CreateDbOptions = { max?: number; statementTimeoutMs?: number };
 
