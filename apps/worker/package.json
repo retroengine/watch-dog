@@ -19,6 +19,7 @@
   },
   "devDependencies": {
     "@watchdog/mock-target": "workspace:*",
+    "@watchdog/seed": "workspace:*",
     "pino-pretty": "^13.2.0"
   }
 }

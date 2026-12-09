@@ -254,6 +254,9 @@ importers:
       '@types/supertest':
         specifier: ^7.2.1
         version: 7.2.1
+      '@watchdog/seed':
+        specifier: workspace:*
+        version: link:../../tools/seed
       pino-pretty:
         specifier: ^13.2.0
         version: 13.2.0
@@ -331,6 +334,9 @@ importers:
       '@watchdog/mock-target':
         specifier: workspace:*
         version: link:../../tools/mock-target
+      '@watchdog/seed':
+        specifier: workspace:*
+        version: link:../../tools/seed
       pino-pretty:
         specifier: ^13.2.0
         version: 13.2.0
@@ -407,6 +413,18 @@ importers:
       '@types/node-forge':
         specifier: ^1.3.14
         version: 1.3.14
+
+  tools/seed:
+    dependencies:
+      '@watchdog/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@watchdog/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      kysely:
+        specifier: ^0.29.9
+        version: 0.29.9
 
 packages:
 
