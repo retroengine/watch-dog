@@ -36,7 +36,7 @@ export type IncidentSnapshotDto = {
 };
 
 export type AlertDeliveryDto = {
-  kind: 'down' | 'recovered' | 'reminder' | 'ssl_expiring' | 'slow';
+  kind: 'down' | 'recovered' | 'reminder' | 'ssl_expiring' | 'slow' | 'domain_expiring';
   channel: { id: string; type: string; label: string };
   status: 'pending' | 'sending' | 'sent' | 'failed' | 'skipped';
   attempts: number;

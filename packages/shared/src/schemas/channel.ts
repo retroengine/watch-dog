@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-/** Every channel type the data model knows (section 10.8). `push` arrives in M13. */
+/** Every channel type the data model knows (section 10.8). */
 export const CHANNEL_TYPES = ['email', 'telegram', 'discord', 'slack', 'webhook', 'push'] as const;
 export type ChannelType = (typeof CHANNEL_TYPES)[number];
 
@@ -38,6 +38,30 @@ export const UpdateChannel = z
 export type UpdateChannelInput = z.infer<typeof UpdateChannel>;
 
 export const SetMonitorChannels = z.object({ channelIds: z.array(z.uuid()).max(20) }).strict();
+
+const Base64Url = (min: number, max: number) =>
+  z
+    .string()
+    .min(min)
+    .max(max)
+    .regex(/^[A-Za-z0-9_-]+={0,2}$/, 'Invalid key');
+
+/**
+ * A browser's push subscription (section M13 F step 3), as PushSubscription.toJSON() gives it. Whether the
+ * endpoint is on a known push service is checked by the service: the browser supplies it, so it could be
+ * any URL.
+ */
+export const PushSubscriptionRequest = z
+  .object({
+    endpoint: z.url({ protocol: /^https$/ }).max(1000),
+    keys: z.object({ p256dh: Base64Url(80, 100), auth: Base64Url(16, 30) }),
+    label: Label.default('This device'),
+  })
+  .strict();
+export type PushSubscriptionInput = z.infer<typeof PushSubscriptionRequest>;
+
+/** What the settings page needs to subscribe: the public VAPID key, or null when push is off. */
+export type PushConfigDto = { publicKey: string | null };
 
 export const TelegramLinkRequest = z.object({ label: Label.default('Telegram') }).strict();
 
