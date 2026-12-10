@@ -43,6 +43,16 @@ export default [
     route('status-pages', 'routes/status-pages.tsx'),
     route('status-pages/:id', 'routes/status-page-edit.tsx'),
     route('settings', 'routes/settings.tsx'),
+    route('feedback', 'routes/feedback.tsx'),
+    // Admins only (section M11); the API answers 403 to everyone else.
+    ...prefix('admin', [
+      index('routes/admin-users.tsx'),
+      route('users/:id', 'routes/admin-user.tsx'),
+      route('hosts', 'routes/admin-hosts.tsx'),
+      route('system', 'routes/admin-system.tsx'),
+      route('feedback', 'routes/admin-feedback.tsx'),
+      route('audit', 'routes/admin-audit.tsx'),
+    ]),
   ]),
 
   route('*', 'routes/not-found.tsx'),

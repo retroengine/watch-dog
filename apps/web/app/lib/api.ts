@@ -59,4 +59,14 @@ export const queryKeys = {
   statusPages: ['status-pages'] as const,
   statusPage: (id: string) => ['status-pages', id] as const,
   publicStatus: (slug: string) => ['public-status', slug] as const,
+  // Admin (M11): everything starts with 'admin', so one invalidation refreshes every admin page.
+  admin: ['admin'] as const,
+  adminUsers: (q: string) => ['admin', 'users', q] as const,
+  adminUser: (id: string) => ['admin', 'user', id] as const,
+  adminPlans: ['admin', 'plans'] as const,
+  adminHosts: ['admin', 'blocked-hosts'] as const,
+  adminTargets: ['admin', 'top-targets'] as const,
+  adminSystem: ['admin', 'system'] as const,
+  adminFeedback: ['admin', 'feedback'] as const,
+  adminAudit: (actorId: string, before: number | null) => ['admin', 'audit', actorId, before] as const,
 };

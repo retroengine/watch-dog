@@ -4,8 +4,8 @@ import { Link } from 'react-router';
 import { formatAgo, formatDateTime, formatMs } from '~/lib/format';
 import { displayStatus, StatusBadge, type DisplayStatus } from './status-badge';
 
-/** Down first, then slow, then waiting, then up, then paused: what needs attention is on top. */
-const ORDER: Record<DisplayStatus, number> = { down: 0, slow: 1, pending: 2, up: 3, paused: 4 };
+/** Down first, then slow, then waiting, then up, then suspended and paused: what needs attention is on top. */
+const ORDER: Record<DisplayStatus, number> = { down: 0, slow: 1, pending: 2, up: 3, suspended: 4, paused: 5 };
 export const byAttention = (a: MonitorDto, b: MonitorDto) =>
   ORDER[displayStatus(a)] - ORDER[displayStatus(b)] || a.name.localeCompare(b.name);
 
@@ -21,9 +21,7 @@ export function MonitorRow({ monitor: m, timeZone }: { monitor: MonitorDto; time
           {m.name}
         </Link>
         <p className="num truncate text-xs text-muted">{m.url}</p>
-        {last && !last.ok && last.reason && (
-          <p className="text-xs text-down">{FAILURE_REASON_TEXT[last.reason]}</p>
-        )}
+        {last && !last.ok && last.reason && <p className="text-xs text-down">{FAILURE_REASON_TEXT[last.reason]}</p>}
       </div>
       <p className="num col-start-2 text-sm sm:col-start-auto sm:text-right">
         <span className="sr-only">Last response: </span>
@@ -33,7 +31,13 @@ export function MonitorRow({ monitor: m, timeZone }: { monitor: MonitorDto; time
         className="col-start-2 text-xs text-muted sm:col-start-auto sm:text-right"
         title={m.lastCheckedAt ? formatDateTime(m.lastCheckedAt, timeZone) : undefined}
       >
-        {m.isPaused ? 'Paused' : m.lastCheckedAt ? `Checked ${formatAgo(m.lastCheckedAt)}` : 'First check soon'}
+        {m.suspendedReason
+          ? 'Not being checked'
+          : m.isPaused
+            ? 'Paused'
+            : m.lastCheckedAt
+              ? `Checked ${formatAgo(m.lastCheckedAt)}`
+              : 'First check soon'}
       </p>
     </li>
   );

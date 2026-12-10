@@ -1,10 +1,16 @@
 import type { MonitorDto } from '@watchdog/shared';
 import { CheckIcon, DownIcon, PauseIcon, PendingIcon, SlowIcon } from './icons';
 
-export type DisplayStatus = 'up' | 'down' | 'slow' | 'paused' | 'pending';
+export type DisplayStatus = 'up' | 'down' | 'slow' | 'paused' | 'suspended' | 'pending';
 
-/** One status for display. Paused wins (nothing is being checked); then down; then slow while up. */
-export function displayStatus(m: Pick<MonitorDto, 'status' | 'isPaused' | 'degraded'>): DisplayStatus {
+/**
+ * One status for display. Suspended by an admin wins, then paused (nothing is being checked); then down;
+ * then slow while up.
+ */
+export function displayStatus(
+  m: Pick<MonitorDto, 'status' | 'isPaused' | 'degraded'> & { suspendedReason?: MonitorDto['suspendedReason'] },
+): DisplayStatus {
+  if (m.suspendedReason) return 'suspended';
   if (m.isPaused) return 'paused';
   if (m.status === 'down') return 'down';
   if (m.status === 'up') return m.degraded ? 'slow' : 'up';
@@ -16,6 +22,7 @@ const STYLES: Record<DisplayStatus, { label: string; className: string; Icon: ty
   down: { label: 'Down', className: 'bg-down-soft text-down', Icon: DownIcon },
   slow: { label: 'Slow', className: 'bg-warn-soft text-warn', Icon: SlowIcon },
   paused: { label: 'Paused', className: 'bg-idle-soft text-idle', Icon: PauseIcon },
+  suspended: { label: 'Suspended', className: 'bg-warn-soft text-warn', Icon: PauseIcon },
   pending: { label: 'Pending', className: 'bg-idle-soft text-idle', Icon: PendingIcon },
 };
 
