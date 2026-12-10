@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useNavigate } from 'react-router';
 import { z } from 'zod';
+import { PushSettings } from '~/components/push-settings';
 import { Button, Card, Field, inputClass, LabeledInput, Notice, PageHeader, QuotaMeter } from '~/components/ui';
 import { isApiError } from '~/lib/api';
 import { formatTime } from '~/lib/format';
@@ -31,13 +32,17 @@ export default function Settings() {
           <h2 className="font-medium">Plan and usage</h2>
           <p className="mt-1 text-sm text-muted">
             You are on the <strong className="text-text">{me.plan.name}</strong> plan: checks as often as every{' '}
-            {me.plan.minIntervalSeconds < 60 ? `${me.plan.minIntervalSeconds} seconds` : `${me.plan.minIntervalSeconds / 60} minutes`}.
+            {me.plan.minIntervalSeconds < 60
+              ? `${me.plan.minIntervalSeconds} seconds`
+              : `${me.plan.minIntervalSeconds / 60} minutes`}
+            .
           </p>
           <div className="mt-4 flex flex-wrap gap-8">
             <QuotaMeter used={me.usage.monitors.used} allowed={me.usage.monitors.allowed} noun="monitors" />
             <QuotaMeter used={me.usage.statusPages.used} allowed={me.usage.statusPages.allowed} noun="status pages" />
           </div>
         </Card>
+        <PushSettings />
         <DeleteAccount />
       </div>
     </>
@@ -69,7 +74,13 @@ function Profile() {
         {update.isSuccess && !formState.isDirty && <Notice tone="ok">Saved.</Notice>}
         <div className="grid gap-4 sm:grid-cols-2">
           <LabeledInput label="Name" autoComplete="name" error={formState.errors.name?.message} {...register('name')} />
-          <LabeledInput label="Email" value={me.email} readOnly disabled hint="Used to sign in and for account emails." />
+          <LabeledInput
+            label="Email"
+            value={me.email}
+            readOnly
+            disabled
+            hint="Used to sign in and for account emails."
+          />
           <Field
             label="Time zone"
             hint={`Times, uptime bars and daily reports use it. It is ${formatTime(new Date(), zone)} there now.`}
@@ -118,9 +129,21 @@ function DeleteAccount() {
           });
         }}
       >
-        <Field label={<>Type <span className="num">DELETE</span> to confirm</>}>
+        <Field
+          label={
+            <>
+              Type <span className="num">DELETE</span> to confirm
+            </>
+          }
+        >
           {(id) => (
-            <input id={id} className={`${inputClass} num w-48`} autoComplete="off" value={typed} onChange={(e) => setTyped(e.target.value)} />
+            <input
+              id={id}
+              className={`${inputClass} num w-48`}
+              autoComplete="off"
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+            />
           )}
         </Field>
         <Button type="submit" variant="danger" disabled={typed !== 'DELETE'} busy={remove.isPending}>
@@ -129,7 +152,9 @@ function DeleteAccount() {
       </form>
       {remove.isError && (
         <div className="mt-3">
-          <Notice tone="error">{isApiError(remove.error) ? remove.error.message : 'Could not delete the account.'}</Notice>
+          <Notice tone="error">
+            {isApiError(remove.error) ? remove.error.message : 'Could not delete the account.'}
+          </Notice>
         </div>
       )}
     </Card>

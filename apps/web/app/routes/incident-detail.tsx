@@ -17,6 +17,7 @@ const KIND_TEXT: Record<AlertDeliveryDto['kind'], string> = {
   reminder: 'Reminder',
   ssl_expiring: 'Certificate warning',
   slow: 'Slow alert',
+  domain_expiring: 'Domain warning',
 };
 const DELIVERY_TONE: Record<AlertDeliveryDto['status'], string> = {
   sent: 'text-up',
@@ -63,7 +64,9 @@ export default function IncidentDetail() {
           </Button>
         )}
       </header>
-      {i.inMaintenance && <Notice tone="info">This happened during a maintenance window, so no alerts were sent.</Notice>}
+      {i.inMaintenance && (
+        <Notice tone="info">This happened during a maintenance window, so no alerts were sent.</Notice>
+      )}
       {i.acknowledgedAt && (
         <Notice tone="info">Acknowledged {formatDateTime(i.acknowledgedAt, timeZone)}. Reminders are off.</Notice>
       )}
@@ -72,10 +75,12 @@ export default function IncidentDetail() {
         <h2 className="mb-3 text-sm font-medium text-muted">Timeline</h2>
         <ol className="space-y-2 text-sm">
           <li>
-            <span className="num text-muted">{formatDateTime(i.startedAt, timeZone)}</span> · first failed check (the incident starts here)
+            <span className="num text-muted">{formatDateTime(i.startedAt, timeZone)}</span> · first failed check (the
+            incident starts here)
           </li>
           <li>
-            <span className="num text-muted">{formatDateTime(i.confirmedAt, timeZone)}</span> · confirmed down, alerts sent
+            <span className="num text-muted">{formatDateTime(i.confirmedAt, timeZone)}</span> · confirmed down, alerts
+            sent
           </li>
           {i.resolvedAt && (
             <li>
@@ -144,7 +149,9 @@ function Snapshot({ incident: i }: { incident: IncidentDetailDto }) {
           <summary className="cursor-pointer text-xs font-medium text-muted">
             Response body{s.truncated ? ' (first part)' : ''}
           </summary>
-          <pre className="num mt-2 max-h-64 overflow-auto rounded-lg bg-surface-2 p-3 text-xs whitespace-pre-wrap">{s.bodyPreview}</pre>
+          <pre className="num mt-2 max-h-64 overflow-auto rounded-lg bg-surface-2 p-3 text-xs whitespace-pre-wrap">
+            {s.bodyPreview}
+          </pre>
         </details>
       )}
     </Card>

@@ -1,5 +1,4 @@
-import type { MonitorDto } from '@watchdog/shared';
-import { FAILURE_REASON_TEXT } from '@watchdog/shared';
+import { FAILURE_REASON_TEXT, monitorTarget, type MonitorDto } from '@watchdog/shared';
 import { Link } from 'react-router';
 import { formatAgo, formatDateTime, formatMs } from '~/lib/format';
 import { displayStatus, StatusBadge, type DisplayStatus } from './status-badge';
@@ -20,7 +19,7 @@ export function MonitorRow({ monitor: m, timeZone }: { monitor: MonitorDto; time
         <Link to={`/monitors/${m.id}`} className="font-medium after:absolute after:inset-0">
           {m.name}
         </Link>
-        <p className="num truncate text-xs text-muted">{m.url}</p>
+        <p className="num truncate text-xs text-muted">{monitorTarget(m)}</p>
         {last && !last.ok && last.reason && <p className="text-xs text-down">{FAILURE_REASON_TEXT[last.reason]}</p>}
       </div>
       <p className="num col-start-2 text-sm sm:col-start-auto sm:text-right">

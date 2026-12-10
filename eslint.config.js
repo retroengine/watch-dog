@@ -39,4 +39,9 @@ export default tseslint.config(
     },
   },
   ...fences,
+  {
+    // The service worker (section M13 F) is a plain script in the browser's worker scope.
+    files: ['apps/web/public/sw.js'],
+    languageOptions: { sourceType: 'script', globals: { self: 'readonly', URL: 'readonly' } },
+  },
 );

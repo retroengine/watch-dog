@@ -25,6 +25,10 @@ import type {
   CreateChannelInput,
   CreatedChannelDto,
   CreateMonitorInput,
+  HeartbeatPingDto,
+  PushConfigDto,
+  PushSubscriptionInput,
+  SiteChecksDto,
   IncidentDetailDto,
   IncidentDto,
   MeDto,
@@ -96,6 +100,22 @@ export function useChecks(id: string) {
   return useQuery({
     queryKey: queryKeys.checks(id),
     queryFn: () => api<Page<CheckDto>>(`/api/v1/monitors/${id}/checks?limit=20`),
+  });
+}
+
+export function usePings(id: string, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.pings(id),
+    queryFn: () => api<{ items: HeartbeatPingDto[] }>(`/api/v1/monitors/${id}/pings`).then((p) => p.items),
+    enabled,
+  });
+}
+
+export function useSiteChecks(id: string, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.siteChecks(id),
+    queryFn: () => api<SiteChecksDto>(`/api/v1/monitors/${id}/site-checks`),
+    enabled,
   });
 }
 
@@ -216,6 +236,20 @@ export function useChannels() {
   return useQuery({
     queryKey: queryKeys.channels,
     queryFn: () => api<Page<ChannelDto>>('/api/v1/channels').then((p) => p.items),
+  });
+}
+
+export function usePushConfig() {
+  return useQuery({ queryKey: queryKeys.pushConfig, queryFn: () => api<PushConfigDto>('/api/v1/push/config') });
+}
+
+/** Registers this browser's push subscription as a channel (section M13 F step 3). */
+export function useSubscribePush() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: PushSubscriptionInput) =>
+      api<ChannelDto>('/api/v1/push-subscriptions', { method: 'POST', json: input }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: queryKeys.channels }),
   });
 }
 
