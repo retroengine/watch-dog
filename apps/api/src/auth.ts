@@ -3,6 +3,7 @@ import type { Db } from '@watchdog/db';
 import { UserName } from '@watchdog/shared';
 import { betterAuth } from 'better-auth';
 import { APIError } from 'better-auth/api';
+import { sql } from 'kysely';
 import type { Pool } from 'pg';
 import type { Env } from './env';
 import type { Logger } from './logger';
@@ -22,6 +23,16 @@ function checkedName(name: unknown): string {
  * optional Google and GitHub, database-backed rate limiting.
  */
 export function createAuth({ pool, db, env, mailer, logger }: AuthDeps) {
+  /** Waits for an admin's disable in progress (FOR SHARE against its row lock), then reads the outcome. */
+  const isDisabled = async (userId: string) => {
+    const profile = await db
+      .selectFrom('profiles')
+      .select('disabled_at')
+      .where('user_id', '=', userId)
+      .forShare()
+      .executeTakeFirst();
+    return Boolean(profile?.disabled_at);
+  };
   // Started, never awaited: if the response waited for the email provider, its timing would reveal
   // whether an address has an account (section 16.8).
   const send = (to: string, subject: string, content: ReturnType<typeof verifyEmail>, what: string) => {
@@ -82,6 +93,25 @@ export function createAuth({ pool, db, env, mailer, logger }: AuthDeps) {
       },
     },
     databaseHooks: {
+      session: {
+        create: {
+          // A disabled account can't start a session at all, so it can't use /api/auth (change its email
+          // or password, list sessions) either; /api/v1 already refuses it on every request (M11 step 1).
+          before: async (session) => {
+            if (await isDisabled(session.userId)) {
+              throw new APIError('FORBIDDEN', { message: 'This account has been disabled', code: 'ACCOUNT_DISABLED' });
+            }
+          },
+          // A disable that commits between the check above and this session's insert would miss the new
+          // session in its DELETE. Better Auth runs this after the insert has committed; FOR SHARE waits
+          // for a disable still in progress (it holds the profile row lock), so one of the two always wins.
+          after: async (session) => {
+            if (await isDisabled(session.userId)) {
+              await sql`DELETE FROM session WHERE id = ${session.id}`.execute(db);
+            }
+          },
+        },
+      },
       user: {
         create: {
           // We never show avatars from sign-up, so `image` is dropped rather than stored unchecked.

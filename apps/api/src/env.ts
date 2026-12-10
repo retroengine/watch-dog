@@ -49,6 +49,10 @@ const EnvSchema = z
     ),
     // Where contact-form messages are emailed (section M10 step 2). Empty: they are only stored.
     CONTACT_INBOX: z.preprocess((v) => (v === '' ? undefined : v), z.email().optional()),
+    // Prometheus metrics on an internal port (section M11 step 2); 0 turns them off. Compose sets
+    // METRICS_HOST=0.0.0.0 so Prometheus can reach it on the internal network; the port is never published.
+    API_METRICS_PORT: z.coerce.number().int().min(0).max(65535).default(9464),
+    METRICS_HOST: z.string().min(1).default('127.0.0.1'),
   })
   .superRefine((e, ctx) => {
     if (e.NODE_ENV !== 'production') return;

@@ -25,6 +25,21 @@ const notification = (userId: string, overrides: Record<string, unknown> = {}) =
 });
 
 describe('events hub', () => {
+  it("ends a user's open streams when their account is disabled, and only theirs", () => {
+    const hub = createEventsHub();
+    const a1 = recorder();
+    const a2 = recorder();
+    const b = recorder();
+    hub.subscribe('user-a', a1.stream);
+    hub.subscribe('user-a', a2.stream);
+    hub.subscribe('user-b', b.stream);
+    hub.publish(JSON.stringify({ userId: 'user-a', signedOut: true }));
+    expect([a1.ended(), a2.ended(), b.ended()]).toEqual([true, true, false]);
+    expect(hub.streamCount('user-a')).toBe(0);
+    hub.publish(JSON.stringify(notification('user-a')));
+    expect(a1.sent).toEqual([]);
+  });
+
   it("sends a user's event to every one of their streams and nobody else's", () => {
     const hub = createEventsHub();
     const a1 = recorder();
@@ -72,9 +87,7 @@ describe('events hub', () => {
     const hub = createEventsHub();
     const unsubscribes = Array.from({ length: 5 }, () => hub.subscribe('user-a', recorder().stream));
 
-    expect(() => hub.subscribe('user-a', recorder().stream)).toThrow(
-      expect.objectContaining({ code: 'RATE_LIMITED' }),
-    );
+    expect(() => hub.subscribe('user-a', recorder().stream)).toThrow(expect.objectContaining({ code: 'RATE_LIMITED' }));
     hub.subscribe('user-b', recorder().stream); // other users are unaffected
 
     unsubscribes[0]?.();
