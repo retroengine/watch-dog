@@ -12,6 +12,7 @@ import { runExclusive } from '../jobs/cron';
 import { applyResult } from './apply-result';
 import { claimDueMonitors } from './claim';
 import { HostRateLimiter } from './host-rate';
+import { RedirectBudget } from './redirect-budget';
 import { HostLimiter, Limiter } from './limiter';
 import { runHttpCheck } from './run-check';
 import { runOnce, runScheduler } from './scheduler';
@@ -38,6 +39,7 @@ function engine(over: Partial<EngineDeps> = {}): EngineDeps {
     limiter: new Limiter(20),
     hostLimiter: new HostLimiter(2),
     hostRate: new HostRateLimiter(1000),
+    redirectRate: new RedirectBudget(1000),
     logger: pino({ level: 'silent' }),
     region: 'test',
     stats: newStats(),
@@ -91,7 +93,7 @@ async function insertMonitor(over: Record<string, unknown> = {}): Promise<{ id: 
 /** runHttpCheck for tests where the host is never busy. */
 async function check(deps: EngineDeps, m: Parameters<typeof runHttpCheck>[1]) {
   const outcome = await runHttpCheck(deps, m);
-  if ('hostBusy' in outcome) throw new Error('host unexpectedly busy');
+  if ('hostBusy' in outcome || 'redirectDeferMs' in outcome) throw new Error('check unexpectedly deferred');
   return outcome;
 }
 
@@ -275,6 +277,95 @@ describe('engine', () => {
       failure_reason: 'status',
       status_code: 503,
       error_message: 'Expected 2xx, got 503.',
+    });
+  });
+
+  describe('redirects to another host (M11 abuse protection)', () => {
+    // victim.test is the mock target too; only the name differs, which is what the per-host budget keys on.
+    const withVictim = (over: Partial<EngineDeps>) =>
+      engine({
+        probe: {
+          ...probe,
+          resolver: {
+            resolve4: (name) =>
+              name === 'victim.test' ? Promise.resolve(['127.0.0.1']) : Promise.reject(new Error('no dns')),
+            resolve6: () => Promise.resolve([]),
+          },
+        },
+        ...over,
+      });
+    const redirectingMonitor = (over: Record<string, unknown> = {}) =>
+      insertMonitor({
+        url: target.url(`/redirect-to?url=${encodeURIComponent(`http://victim.test:${target.httpPort}/ok`)}`),
+        ...over,
+      });
+    const drained = () => {
+      const redirectRate = new RedirectBudget(1);
+      expect(redirectRate.tryTake('another-account', 'victim.test').ok).toBe(true); // others used it up
+      return redirectRate;
+    };
+    const monitorRow = (id: string) =>
+      db.selectFrom('monitors').select(['next_check_at', 'claim_id']).where('id', '=', id).executeTakeFirstOrThrow();
+
+    it("spends the redirect target's redirect budget, never the one its admitted monitors rely on", async () => {
+      const { id } = await redirectingMonitor();
+      const hostRate = new HostRateLimiter(1000);
+      const redirectRate = new RedirectBudget(1);
+      await runOnce(withVictim({ hostRate, redirectRate }));
+      expect((await checksOf(id))[0]).toMatchObject({ ok: true, status_code: 200 });
+      expect(redirectRate.tryTake('another-account', 'victim.test').ok).toBe(false);
+      expect(hostRate.tryTake('victim.test').ok).toBe(true);
+    });
+
+    it('postpones the check by at least half an interval, without a result or a request to the victim', async () => {
+      const { id } = await redirectingMonitor(); // every 300 s
+      const deps = withVictim({ redirectRate: drained() });
+      const mid = target.requests().length;
+      const startedAt = Date.now();
+      await runOnce(deps);
+      expect(await checksOf(id)).toEqual([]);
+      expect(deps.stats.deferred).toBe(1);
+      expect(target.requests().slice(mid)).toEqual(['GET /redirect-to']); // never GET /ok on the victim
+      const m = await monitorRow(id);
+      expect(m.claim_id).toBeNull();
+      // Not the bucket's 2 s refill: re-sending the first request that often would hammer the monitor's own host.
+      expect(m.next_check_at.getTime()).toBeGreaterThanOrEqual(startedAt + 150_000 - 1000);
+    });
+
+    it("records the refusal after two intervals without a result, as a check that doesn't count as down", async () => {
+      const { id } = await redirectingMonitor({ updated_at: new Date(Date.now() - 601_000), status: 'up' });
+      const deps = withVictim({ redirectRate: drained() });
+      const mid = target.requests().length;
+      await runOnce(deps);
+      expect(deps.stats.deferred).toBe(0);
+      expect(await checksOf(id)).toEqual([
+        expect.objectContaining({ ok: false, failure_reason: 'redirect_not_followed' }),
+      ]);
+      expect(target.requests().slice(mid)).toEqual(['GET /redirect-to']);
+      // Other accounts drained the budget: that must never page this owner (ADR 0014).
+      const m = await db
+        .selectFrom('monitors')
+        .select(['status', 'consecutive_failures', 'current_incident_id', 'last_checked_at'])
+        .where('id', '=', id)
+        .executeTakeFirstOrThrow();
+      expect(m).toMatchObject({ status: 'up', consecutive_failures: 0, current_incident_id: null });
+      expect(m.last_checked_at).not.toBeNull(); // the owner sees why it wasn't fully checked
+    });
+
+    it('refuses a redirect to an admin-blocked host and records that as the result at once', async () => {
+      const { id } = await redirectingMonitor();
+      const deps = withVictim({ blockedHosts: { isBlocked: (host) => host === 'victim.test' } });
+      const mid = target.requests().length;
+      await runOnce(deps);
+      expect(deps.stats.deferred).toBe(0);
+      expect(await checksOf(id)).toEqual([
+        expect.objectContaining({
+          ok: false,
+          failure_reason: 'blocked_target',
+          error_message: "The redirect to victim.test was not followed: that site can't be monitored on Watchdog.",
+        }),
+      ]);
+      expect(target.requests().slice(mid)).toEqual(['GET /redirect-to']);
     });
   });
 });

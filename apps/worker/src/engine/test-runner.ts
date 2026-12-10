@@ -14,8 +14,10 @@ import { probeHttp, type ProbeDeps, type ProbeResult } from '@watchdog/probe';
 import { CreateMonitor, type TestRunResult } from '@watchdog/shared';
 import { sql } from 'kysely';
 import type { Logger } from 'pino';
+import { blockedHopMessage } from './blocked-hosts';
 import type { HostRateLimiter } from './host-rate';
 import { Limiter, type HostLimiter } from './limiter';
+import type { BlockedHostList } from './types';
 
 export type TestRunnerDeps = {
   db: Db;
@@ -26,6 +28,8 @@ export type TestRunnerDeps = {
   hostRate: HostRateLimiter;
   /** Shared with the engine, so test runs count toward the two-in-flight-per-host limit. */
   hostLimiter?: HostLimiter;
+  /** Shared with the engine: redirects to admin-blocked hosts are refused. */
+  blockedHosts?: BlockedHostList;
   /** Runs in flight at once (default 5). */
   concurrency?: number;
 };
@@ -138,6 +142,20 @@ export function createTestRunner(deps: TestRunnerDeps) {
             timeoutMs: monitor.timeoutMs,
             followRedirects: monitor.config.followRedirects,
             maxRedirects: monitor.config.maxRedirects,
+            // A redirect to another host is a request to it too: charged to that host's test-run budget,
+            // so test runs from many accounts can't all redirect to one site (section M11). No deferral
+            // here: the person is waiting, so a refusal is the answer.
+            beforeNewHost: (hopHost) => {
+              if (deps.blockedHosts?.isBlocked(hopHost)) {
+                return { ok: false, reason: 'blocked_target', message: blockedHopMessage(hopHost) };
+              }
+              if (deps.hostRate.tryTake(hopHost).ok) return { ok: true };
+              return {
+                ok: false,
+                reason: 'redirect_not_followed',
+                message: `The redirect to ${hopHost} was not followed: Watchdog is already checking that site very often; try again in a minute.`,
+              };
+            },
           },
           deps.probe,
         );

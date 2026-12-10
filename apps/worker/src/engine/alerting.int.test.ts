@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { applyResult } from './apply-result';
 import { claimDueMonitors } from './claim';
 import { HostRateLimiter } from './host-rate';
+import { RedirectBudget } from './redirect-budget';
 import { HostLimiter, Limiter } from './limiter';
 import { runHttpCheck } from './run-check';
 import { runOnce } from './scheduler';
@@ -36,6 +37,7 @@ function engine(over: Partial<EngineDeps> = {}): EngineDeps {
     hostLimiter: new HostLimiter(2),
     // Tests check one host many times in a row; the rate limit has its own tests.
     hostRate: new HostRateLimiter(1000, { burst: 1000 }),
+    redirectRate: new RedirectBudget(1000, { burst: 1000 }),
     logger: silent,
     region: 'test',
     stats: newStats(),
@@ -269,7 +271,7 @@ describe('alerting', () => {
     const [claim] = (await claimDueMonitors(db, 50)).filter((c) => c.id === id);
     if (!claim) throw new Error('not claimed');
     const outcome = await runHttpCheck(deps, claim);
-    if ('hostBusy' in outcome) throw new Error('host unexpectedly busy');
+    if ('hostBusy' in outcome || 'redirectDeferMs' in outcome) throw new Error('check unexpectedly deferred');
     // The user edits the monitor while the check is in flight: a new claim_id makes this result stale.
     await db.updateTable('monitors').set({ claim_id: randomUUID() }).where('id', '=', id).execute();
 

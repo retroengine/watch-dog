@@ -10,6 +10,7 @@ import {
 } from '@watchdog/core';
 import { probeHttp, type ProbeRequest, type ProbeResult } from '@watchdog/probe';
 import type { HttpConfig } from '@watchdog/shared';
+import { blockedHopMessage, busyHopMessage } from './blocked-hosts';
 import type { CheckOutcome, ClaimedMonitor, EngineDeps } from './types';
 
 /** Whether this monitor learned that its server refuses HEAD (stored beside the user's config). */
@@ -65,13 +66,39 @@ function snapshotOf(result: ProbeResult, verdict: Verdict, secrets: string[]): I
   );
 }
 
+/** How many intervals a monitor may go without a result while its redirect host has no budget. */
+export const REDIRECT_DEFER_INTERVALS = 2;
+
+/**
+ * After a redirect hop was refused for lack of budget (section M11, ADR 0014): when to try again, or null
+ * to record the refusal now. Retries wait at least half an interval, so a deferred monitor never spins
+ * (re-sending its first request every couple of seconds). Once the monitor has gone two intervals without
+ * a result (`updated_at` moves with every recorded check, edit or resume, but not with a deferral) the
+ * refusal is recorded as `redirect_not_followed`, which never counts toward going down: the monitor shows
+ * why it wasn't fully checked instead of going silent, and other accounts' traffic can't page its owner.
+ * Pure.
+ */
+export function redirectRetryDelay(
+  m: Pick<ClaimedMonitor, 'interval_seconds' | 'updated_at'>,
+  retryAfterMs: number,
+  now: number,
+  random: () => number,
+): number | null {
+  const intervalMs = m.interval_seconds * 1000;
+  if (now - new Date(m.updated_at).getTime() >= REDIRECT_DEFER_INTERVALS * intervalMs) return null;
+  return Math.max(retryAfterMs, intervalMs / 2) * (1 + 0.25 * random());
+}
+
 /**
  * Runs one HTTP check (section M5 step 4). Secret values are decrypted only here, for this request.
  * The probe runs inside a host slot taken without waiting: if the host is busy, the check returns
  * `hostBusy` and the caller gives the claim back, so no global slot is held while queuing for a host.
  * HEAD answered with 405 or 501 is retried once as GET, in the same slot, if the host rate allows.
  */
-export async function runHttpCheck(deps: EngineDeps, m: ClaimedMonitor): Promise<CheckOutcome | { hostBusy: true }> {
+export async function runHttpCheck(
+  deps: EngineDeps,
+  m: ClaimedMonitor,
+): Promise<CheckOutcome | { hostBusy: true } | { redirectDeferMs: number }> {
   const startedAt = new Date();
   const config = storedConfig(m.config);
 
@@ -94,6 +121,7 @@ export async function runHttpCheck(deps: EngineDeps, m: ClaimedMonitor): Promise
   }
 
   const method = config.method === 'HEAD' && usesHeadFallback(m) ? 'GET' : config.method;
+  let redirectRetryAfterMs: number | null = null;
   const request: ProbeRequest = {
     url: m.url ?? '',
     method,
@@ -102,6 +130,18 @@ export async function runHttpCheck(deps: EngineDeps, m: ClaimedMonitor): Promise
     timeoutMs: m.timeout_ms,
     followRedirects: config.followRedirects,
     maxRedirects: config.maxRedirects,
+    // A redirect to another host is a request to that host, so it spends a budget for that host too.
+    // Without this, many monitors on different sites could all redirect to one victim, each charged only
+    // to its own host. Blocked hosts are refused here as well (section M11, abuse protection).
+    beforeNewHost: (hopHost) => {
+      if (deps.blockedHosts?.isBlocked(hopHost)) {
+        return { ok: false, reason: 'blocked_target', message: blockedHopMessage(hopHost) };
+      }
+      const take = deps.redirectRate.tryTake(m.user_id, hopHost);
+      if (take.ok) return take;
+      redirectRetryAfterMs = Math.max(redirectRetryAfterMs ?? 0, take.retryAfterMs);
+      return { ok: false, reason: 'redirect_not_followed', message: busyHopMessage(hopHost) };
+    },
   };
   const host = m.target_host ?? '';
   let learnedHeadFallback = false;
@@ -117,6 +157,12 @@ export async function runHttpCheck(deps: EngineDeps, m: ClaimedMonitor): Promise
   });
   if (!probed) return { hostBusy: true };
   const result = await probed;
+  if (redirectRetryAfterMs !== null) {
+    // Not the target's fault: give the claim back, without a result, until that host has budget again,
+    // unless the monitor has waited too long already; then the refusal below is recorded as the result.
+    const delay = redirectRetryDelay(m, redirectRetryAfterMs, Date.now(), deps.random ?? Math.random);
+    if (delay !== null) return { redirectDeferMs: delay };
+  }
   const values = Object.values(secrets);
   const verdict = safeVerdict(result, config, m.slow_threshold_ms, values);
   return { startedAt, result, verdict, learnedHeadFallback, snapshot: snapshotOf(result, verdict, values) };

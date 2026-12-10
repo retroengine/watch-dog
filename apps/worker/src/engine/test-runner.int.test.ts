@@ -10,6 +10,7 @@ import pino from 'pino';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { HostRateLimiter } from './host-rate';
 import { createTestRunner } from './test-runner';
+import type { BlockedHostList } from './types';
 
 let testDb: TestDatabase;
 let db: Db;
@@ -40,7 +41,10 @@ afterAll(async () => {
   await testDb.drop();
 });
 
-const runner = (probe: ProbeDeps, over: { hostRate?: HostRateLimiter; concurrency?: number } = {}) =>
+const runner = (
+  probe: ProbeDeps,
+  over: { hostRate?: HostRateLimiter; concurrency?: number; blockedHosts?: BlockedHostList } = {},
+) =>
   createTestRunner({
     db,
     keys,
@@ -48,6 +52,7 @@ const runner = (probe: ProbeDeps, over: { hostRate?: HostRateLimiter; concurrenc
     logger,
     hostRate: over.hostRate ?? new HostRateLimiter(1000),
     concurrency: over.concurrency,
+    blockedHosts: over.blockedHosts,
   });
 
 /** A monitor test run's DTO, narrowed so its result has the probe's fields. */
@@ -241,6 +246,43 @@ describe('test runner', () => {
     await runner(probeDeps(relaxed), { hostRate }).runOnce();
     const statuses = [(await getTestRun(db, userId, a.id)).status, (await getTestRun(db, userId, b.id)).status].sort();
     expect(statuses).toEqual(['done', 'error']);
+  });
+
+  describe('redirects to another host (M11 abuse protection)', () => {
+    const victimResolver: Resolver = {
+      resolve4: (name) =>
+        name === 'victim.test' ? Promise.resolve(['127.0.0.1']) : Promise.reject(new Error('no dns')),
+      resolve6: () => Promise.resolve([]),
+    };
+    const redirectToVictim = () =>
+      request(target.url(`/redirect-to?url=${encodeURIComponent(`http://victim.test:${target.httpPort}/ok`)}`));
+
+    it("charges the redirect target's test-run budget, and refuses the hop without a request when it is used up", async () => {
+      const userId = await newUser();
+      const hostRate = new HostRateLimiter(1, { burst: 1 }); // no refill within the test
+      expect(hostRate.tryTake('victim.test').ok).toBe(true); // other accounts' test runs used it up
+      const { id } = await queueTestRun({ db, keys, targetPolicy: relaxed }, userId, redirectToVictim());
+      const mid = target.requests().length;
+      await runner(probeDeps(relaxed, victimResolver), { hostRate }).runOnce();
+      const run = await monitorRun(userId, id);
+      expect(run.status).toBe('done');
+      expect(run.result).toMatchObject({ ok: false, reason: 'redirect_not_followed' });
+      expect(run.result?.message).toContain('victim.test was not followed');
+      expect(target.requests().slice(mid)).toEqual(['GET /redirect-to']); // never GET /ok on the victim
+    });
+
+    it('refuses a redirect to an admin-blocked host', async () => {
+      const userId = await newUser();
+      const { id } = await queueTestRun({ db, keys, targetPolicy: relaxed }, userId, redirectToVictim());
+      await runner(probeDeps(relaxed, victimResolver), {
+        blockedHosts: { isBlocked: (host) => host === 'victim.test' },
+      }).runOnce();
+      expect((await monitorRun(userId, id)).result).toMatchObject({
+        ok: false,
+        reason: 'blocked_target',
+        message: "The redirect to victim.test was not followed: that site can't be monitored on Watchdog.",
+      });
+    });
   });
 
   it('masks a secret that crosses the 2 KB preview cut', async () => {
