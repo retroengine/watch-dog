@@ -3,6 +3,18 @@
 Website and API monitoring: checks your sites on a schedule, opens an incident at the first failed check,
 and alerts you when something goes down or comes back.
 
+What it watches:
+
+- **Websites and APIs** over HTTP(S): status codes, text on the page (plain or RE2 regular expressions),
+  JSON rules, a JSON Schema, response headers, response time, and the TLS certificate's expiry.
+- **TCP ports** such as a database or mail server: can a connection be opened?
+- **Cron jobs** through heartbeats: the job pings `/hb/<token>` when it finishes, and a late ping is an
+  incident ([decision 0016](docs/decisions/0016-heartbeats-as-deadlines.md)).
+- **Daily site checks** for HTTP monitors: a security-headers grade (a quick hygiene check, not an audit)
+  and the domain's registration expiry from RDAP, where the registry publishes it.
+
+Alerts go to email, Telegram, Discord, Slack, signed webhooks, and browser push notifications.
+
 > Work in progress. Built milestone by milestone from `docs/PROJECT.md`; see the Progress Tracker there.
 
 ## Architecture
