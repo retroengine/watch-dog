@@ -1,4 +1,5 @@
 import type { FailureReason, HttpConfig } from '@watchdog/shared';
+import { checkHeaderAssertion, checkJsonSchema, keywordRegex } from './assertions';
 
 /** What the rules need from a probe result. The probe's ProbeResult fits this shape. */
 export type HttpObservation =
@@ -41,15 +42,25 @@ export function decodeBody(bytes: Uint8Array, contentType: string | undefined): 
 }
 
 export function checkKeyword(text: string, keyword: NonNullable<HttpConfig['keyword']>): AssertionResult {
-  const found = keyword.caseSensitive
-    ? text.includes(keyword.text)
-    : text.toLowerCase().includes(keyword.text.toLowerCase());
+  let found: boolean;
+  if (keyword.regex) {
+    try {
+      found = keywordRegex(keyword.text, keyword.caseSensitive).test(text); // RE2: linear time
+    } catch {
+      return { name: 'keyword', ok: false, message: `The pattern "${keyword.text}" can't be run.` };
+    }
+  } else {
+    found = keyword.caseSensitive
+      ? text.includes(keyword.text)
+      : text.toLowerCase().includes(keyword.text.toLowerCase());
+  }
+  const what = keyword.regex ? 'pattern' : 'text';
   const ok = keyword.mode === 'present' ? found : !found;
   const message = ok
-    ? `The text "${keyword.text}" was ${found ? 'found' : 'not found'}, as expected.`
+    ? `The ${what} "${keyword.text}" was ${found ? 'found' : 'not found'}, as expected.`
     : keyword.mode === 'present'
-      ? `The text "${keyword.text}" wasn't found.`
-      : `The text "${keyword.text}" was found, but must not appear.`;
+      ? `The ${what} "${keyword.text}" wasn't found.`
+      : `The ${what} "${keyword.text}" was found, but must not appear.`;
   return { name: 'keyword', ok, message };
 }
 
@@ -163,8 +174,9 @@ function headerValue(h: string | string[] | undefined): string | undefined {
 }
 
 /**
- * Judges a probe result against the monitor's rules (section M5 step 5). Order, stopping at the first
- * failure: transport → status → final URL → keyword → JSON. A success above the slow threshold is `slow`.
+ * Judges a probe result against the monitor's rules (sections M5 step 5 and M13 C). Order, stopping at the
+ * first failure: transport → status → final URL → headers → keyword → JSON paths → JSON Schema. A success
+ * above the slow threshold is `slow`.
  */
 export function evaluateHttp(
   obs: HttpObservation,
@@ -199,7 +211,14 @@ export function evaluateHttp(
     assertions.push({ name: 'finalUrl', ok: true, message: `Ended at ${expected}` });
   }
 
-  const needsBody = config.keyword !== null || config.jsonAssertions.length > 0;
+  for (const a of config.headerAssertions) {
+    const r = checkHeaderAssertion(obs.headers, a);
+    if (!r.ok) return failWith('assertion', r);
+    assertions.push(r);
+  }
+
+  const needsJson = config.jsonAssertions.length > 0 || config.jsonSchema !== null;
+  const needsBody = config.keyword !== null || needsJson;
   const text = needsBody ? decodeBody(obs.body.bytes, headerValue(obs.headers['content-type'])) : '';
 
   if (config.keyword !== null) {
@@ -208,7 +227,7 @@ export function evaluateHttp(
     assertions.push(k);
   }
 
-  if (config.jsonAssertions.length > 0) {
+  if (needsJson) {
     let json: unknown;
     try {
       json = JSON.parse(text);
@@ -218,6 +237,11 @@ export function evaluateHttp(
     }
     for (const a of config.jsonAssertions) {
       const r = checkJsonAssertion(json, a);
+      if (!r.ok) return failWith('json', r);
+      assertions.push(r);
+    }
+    if (config.jsonSchema !== null) {
+      const r = checkJsonSchema(json, config.jsonSchema);
       if (!r.ok) return failWith('json', r);
       assertions.push(r);
     }

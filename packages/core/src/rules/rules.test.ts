@@ -40,15 +40,24 @@ describe('matchesStatus', () => {
 
 describe('decodeBody and checkKeyword', () => {
   it('finds a present keyword case-insensitively by default', () => {
-    expect(checkKeyword('Add To Cart', { text: 'add to cart', mode: 'present', caseSensitive: false }).ok).toBe(true);
+    expect(
+      checkKeyword('Add To Cart', { text: 'add to cart', mode: 'present', caseSensitive: false, regex: false }).ok,
+    ).toBe(true);
   });
 
   it('respects case-sensitive mode', () => {
-    expect(checkKeyword('Add To Cart', { text: 'add to cart', mode: 'present', caseSensitive: true }).ok).toBe(false);
+    expect(
+      checkKeyword('Add To Cart', { text: 'add to cart', mode: 'present', caseSensitive: true, regex: false }).ok,
+    ).toBe(false);
   });
 
   it('fails an absent-mode keyword that appears', () => {
-    const r = checkKeyword('Fatal error on line 3', { text: 'fatal error', mode: 'absent', caseSensitive: false });
+    const r = checkKeyword('Fatal error on line 3', {
+      text: 'fatal error',
+      mode: 'absent',
+      caseSensitive: false,
+      regex: false,
+    });
     expect(r.ok).toBe(false);
     expect(r.message).toContain('must not appear');
   });
@@ -143,7 +152,7 @@ describe('evaluateHttp', () => {
   it('reports status first: a 500 with a missing keyword fails with status', () => {
     const v = evaluateHttp(
       ok({ statusCode: 500, text: 'oops' }),
-      config({ keyword: { text: 'Add to cart', mode: 'present', caseSensitive: false } }),
+      config({ keyword: { text: 'Add to cart', mode: 'present', caseSensitive: false, regex: false } }),
       {
         slowThresholdMs: null,
       },
@@ -154,7 +163,10 @@ describe('evaluateHttp', () => {
   it('checks the final URL before the keyword', () => {
     const v = evaluateHttp(
       ok({ finalUrl: 'http://shop.example/', text: 'nothing' }),
-      config({ expectFinalUrl: 'https://shop.example', keyword: { text: 'x', mode: 'present', caseSensitive: false } }),
+      config({
+        expectFinalUrl: 'https://shop.example',
+        keyword: { text: 'x', mode: 'present', caseSensitive: false, regex: false },
+      }),
       { slowThresholdMs: null },
     );
     expect(v).toMatchObject({ ok: false, reason: 'assertion' });
@@ -163,7 +175,7 @@ describe('evaluateHttp', () => {
   it('fails a missing keyword with keyword', () => {
     const v = evaluateHttp(
       ok({ text: 'sold out' }),
-      config({ keyword: { text: 'Add to cart', mode: 'present', caseSensitive: false } }),
+      config({ keyword: { text: 'Add to cart', mode: 'present', caseSensitive: false, regex: false } }),
       {
         slowThresholdMs: null,
       },

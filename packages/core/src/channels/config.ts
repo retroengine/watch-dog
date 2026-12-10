@@ -8,7 +8,8 @@ export type ChannelConfig =
   | { type: 'telegram'; chatId: string }
   | { type: 'discord'; webhookUrl: string }
   | { type: 'slack'; webhookUrl: string }
-  | { type: 'webhook'; url: string; secret: string };
+  | { type: 'webhook'; url: string; secret: string }
+  | { type: 'push'; endpoint: string; keys: { p256dh: string; auth: string } };
 
 // Decrypted configs are still parsed: a row written by an older version, or by hand, must fail loudly here
 // rather than send somewhere unexpected.
@@ -18,6 +19,11 @@ const StoredConfig = z.discriminatedUnion('type', [
   z.object({ type: z.literal('discord'), webhookUrl: z.string().regex(DISCORD_WEBHOOK_PATTERN) }),
   z.object({ type: z.literal('slack'), webhookUrl: z.string().regex(SLACK_WEBHOOK_PATTERN) }),
   z.object({ type: z.literal('webhook'), url: z.url({ protocol: /^https?$/ }), secret: z.string().min(20) }),
+  z.object({
+    type: z.literal('push'),
+    endpoint: z.url({ protocol: /^https$/ }),
+    keys: z.object({ p256dh: z.string().min(1), auth: z.string().min(1) }),
+  }),
 ]);
 
 /** The authenticated-encryption context: binds the ciphertext to this channel's config field. */
@@ -55,6 +61,8 @@ export function displayFor(config: ChannelConfig): string {
       return `Slack …/${config.webhookUrl.slice(-4)}`;
     case 'webhook':
       return `${new URL(config.url).host}/…`;
+    case 'push':
+      return `Browser push (${new URL(config.endpoint).hostname})`;
   }
 }
 

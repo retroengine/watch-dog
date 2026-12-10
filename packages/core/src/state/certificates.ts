@@ -32,8 +32,20 @@ export type CertificateStep = {
  * above every threshold again) clears the memory.
  */
 export function certificateStep(input: CertificateInput): CertificateStep {
-  const { validTo, now, warnDays, alertedDays } = input;
-  const thresholds = thresholdsFor(warnDays);
+  return expiryStep({ ...input, thresholds: thresholdsFor(input.warnDays) });
+}
+
+/** Domain-expiry warnings use the certificate logic with fixed thresholds (section M13 E step 5). */
+export const DOMAIN_THRESHOLDS = [30, 14, 7] as const;
+
+/** certificateStep for any expiry date and any thresholds, largest first. Pure. */
+export function expiryStep(input: {
+  validTo: Date | null;
+  now: Date;
+  thresholds: readonly number[];
+  alertedDays: number | null;
+}): CertificateStep {
+  const { validTo, now, thresholds, alertedDays } = input;
   const largest = thresholds[0];
   if (validTo === null || largest === undefined) return { alertedDays, alert: null };
 

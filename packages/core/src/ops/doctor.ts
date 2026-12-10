@@ -65,17 +65,20 @@ const CHECKS: Record<DoctorCheck, (db: Db, now: Date) => Promise<Finding>> = {
           WHERE (d.status = 'pending' AND d.next_attempt_at < ${now}::timestamptz - interval '1 hour')
              OR (d.status = 'sending' AND d.locked_until < ${now}::timestamptz - interval '1 hour')`,
     ),
-  // The same filter as the engine's claim (TCP and heartbeat checks arrive in M13).
+  // The same filter as the engine's claim, every type. For a heartbeat, next_check_at is its deadline: a
+  // deadline long past means the engine isn't recording missed pings.
   overdue_monitors: (db, now) =>
     findings(
       db,
       // Or deferred again and again: next_check_at keeps moving, but no result for 3 intervals (updated_at
-      // moves with every recorded check; the engine records a refused redirect after 2).
+      // moves with every recorded check; the engine records a refused redirect after 2). Heartbeats are
+      // never deferred, and their pings are what move updated_at.
       sql`SELECT m.id::text AS id FROM monitors m
-          WHERE NOT m.is_paused AND m.suspended_reason IS NULL AND m.type = 'http'
+          WHERE NOT m.is_paused AND m.suspended_reason IS NULL
             AND (m.next_check_at < ${now}::timestamptz - interval '10 minutes'
-              OR m.updated_at < ${now}::timestamptz - make_interval(secs => 3 * m.interval_seconds)
-                                 - interval '10 minutes')`,
+              OR (m.type <> 'heartbeat'
+                  AND m.updated_at < ${now}::timestamptz - make_interval(secs => 3 * m.interval_seconds)
+                                     - interval '10 minutes'))`,
     ),
   // Checks for a day with no partition can't be written at all.
   future_partitions: async (db, now) => {

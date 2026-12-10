@@ -12,6 +12,8 @@ export const RETENTION = {
   testRunHours: 24,
   auditDays: 365,
   snapshotDays: 30,
+  heartbeatPingDays: 30,
+  securityScanDays: 90,
 } as const;
 
 /** Rows per DELETE: each statement stays short, so it never holds locks or builds bloat for minutes. */
@@ -69,6 +71,8 @@ export type RetentionResult = {
   testRuns: number;
   auditRows: number;
   snapshots: number;
+  heartbeatPings: number;
+  securityScans: number;
 };
 
 /** Test runs older than 24 hours, in batches. Hourly, separately from the daily run. */
@@ -140,5 +144,35 @@ export async function runRetention(db: Db, now: Date, batch = DELETE_BATCH): Pro
   const snapshots = await inBatches(batch, (limit) =>
     clearIncidentSnapshotsBefore(db, ago(now, RETENTION.snapshotDays * DAY), limit),
   );
-  return { droppedPartitions, hourlyRollups, dailyRollups, alertEvents, testRuns, auditRows, snapshots };
+  const pingsBefore = ago(now, RETENTION.heartbeatPingDays * DAY);
+  const heartbeatPings = await inBatches(batch, async (limit) =>
+    affected(
+      await sql`
+        DELETE FROM heartbeat_pings
+        WHERE id IN (SELECT id FROM heartbeat_pings WHERE received_at < ${pingsBefore} LIMIT ${limit})
+      `.execute(db),
+    ),
+  );
+  const scansBefore = ago(now, RETENTION.securityScanDays * DAY);
+  const securityScans = await inBatches(batch, async (limit) =>
+    affected(
+      await sql`
+        DELETE FROM security_scans
+        WHERE (monitor_id, scanned_at) IN (
+          SELECT monitor_id, scanned_at FROM security_scans WHERE scanned_at < ${scansBefore} LIMIT ${limit}
+        )
+      `.execute(db),
+    ),
+  );
+  return {
+    droppedPartitions,
+    hourlyRollups,
+    dailyRollups,
+    alertEvents,
+    testRuns,
+    auditRows,
+    snapshots,
+    heartbeatPings,
+    securityScans,
+  };
 }

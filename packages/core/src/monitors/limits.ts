@@ -1,7 +1,7 @@
 import type { Db } from '@watchdog/db';
 import { AppError } from '@watchdog/shared';
 import { sql } from 'kysely';
-import { MAX_CHECKS_PER_MINUTE_PER_HOST } from './types';
+import { MAX_CHECKS_PER_MINUTE_PER_HOST, MAX_TCP_MONITORS, MAX_TCP_PORTS_PER_HOST } from './types';
 
 /**
  * Protects other people's servers: active monitors on one host, across all users, may not add up to more
@@ -49,6 +49,38 @@ export function assertInterval(intervalSeconds: number, minIntervalSeconds: numb
       'INTERVAL_TOO_SHORT',
       `The minimum interval on your plan is ${Number.isInteger(minutes) ? `${minutes} minutes` : `${minIntervalSeconds} seconds`}.`,
       { intervalSeconds: [`At least ${minIntervalSeconds} seconds on your plan`] },
+    );
+  }
+}
+
+/**
+ * TCP checks may use any port, so a user may have at most MAX_TCP_MONITORS of them and check at most
+ * MAX_TCP_PORTS_PER_HOST different ports on one host (section M13 B): enough for a database and a mail
+ * server, too few to scan anyone. Runs under the profile row lock createMonitor takes, so parallel creates
+ * count each other.
+ */
+export async function assertTcpLimits(
+  trx: Db,
+  userId: string,
+  host: string,
+  port: number,
+  excludeMonitorId: string | null,
+): Promise<void> {
+  const { rows } = await sql<{ total: number; ports: number[] }>`
+    SELECT count(*)::int AS total,
+           coalesce(array_agg(DISTINCT (config->>'port')::int) FILTER (WHERE target_host = ${host}), '{}') AS ports
+    FROM monitors
+    WHERE user_id = ${userId} AND type = 'tcp'
+      AND (${excludeMonitorId}::uuid IS NULL OR id <> ${excludeMonitorId}::uuid)
+  `.execute(trx);
+  const { total, ports } = rows[0] ?? { total: 0, ports: [] };
+  if (total >= MAX_TCP_MONITORS) {
+    throw new AppError('QUOTA_EXCEEDED', `You can have up to ${MAX_TCP_MONITORS} TCP monitors.`);
+  }
+  if (!ports.includes(port) && ports.length >= MAX_TCP_PORTS_PER_HOST) {
+    throw new AppError(
+      'QUOTA_EXCEEDED',
+      `You can check up to ${MAX_TCP_PORTS_PER_HOST} different ports on one host (${host} has ${ports.join(', ')}).`,
     );
   }
 }
