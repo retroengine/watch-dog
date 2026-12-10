@@ -1,4 +1,4 @@
-import { DEV_ONLY_SIGNING_SECRET } from '@watchdog/core';
+import { DEV_ONLY_SIGNING_SECRET, smtpUrlProblem } from '@watchdog/core';
 import { z } from 'zod';
 
 const optional = z.preprocess((v) => (v === '' ? undefined : v), z.string().optional());
@@ -53,9 +53,18 @@ const EnvSchema = z
     // METRICS_HOST=0.0.0.0 so Prometheus can reach it on the internal network; the port is never published.
     API_METRICS_PORT: z.coerce.number().int().min(0).max(65535).default(9464),
     METRICS_HOST: z.string().min(1).default('127.0.0.1'),
+    // Set by the Docker images (section M12). Never set it yourself.
+    WATCHDOG_IMAGE: z.stringbool().default(false),
   })
   .superRefine((e, ctx) => {
+    // development and test relax the SSRF and key guards, so a deployed image refuses them even if
+    // .env.production says otherwise.
+    if (e.WATCHDOG_IMAGE && e.NODE_ENV !== 'production') {
+      ctx.addIssue({ code: 'custom', path: ['NODE_ENV'], message: 'Must be production in a Docker image' });
+    }
     if (e.NODE_ENV !== 'production') return;
+    const smtp = smtpUrlProblem(e.SMTP_URL);
+    if (smtp) ctx.addIssue({ code: 'custom', path: ['SMTP_URL'], message: smtp });
     if (e.SIGNING_SECRET === DEV_ONLY_SIGNING_SECRET) {
       ctx.addIssue({
         code: 'custom',
@@ -70,16 +79,18 @@ const EnvSchema = z
         message: 'The development placeholder is not allowed in production. Generate one with: openssl rand -base64 32',
       });
     }
+    // URL.parse, not new URL: a malformed value already has an issue from z.url(), and the TypeError
+    // from new URL would carry the value itself into the startup crash.
     // Session cookies are Secure only when the auth URL is https; email links are built from it.
     for (const key of ['APP_URL', 'BETTER_AUTH_URL'] as const) {
-      if (new URL(e[key]).protocol !== 'https:') {
+      if (URL.parse(e[key])?.protocol !== 'https:') {
         ctx.addIssue({ code: 'custom', path: [key], message: 'Must be https:// in production' });
       }
     }
     if (e.ALLOW_PRIVATE_TARGETS) {
       ctx.addIssue({ code: 'custom', path: ['ALLOW_PRIVATE_TARGETS'], message: 'Must never be true in production' });
     }
-    if (new URL(e.APP_URL).origin !== new URL(e.BETTER_AUTH_URL).origin) {
+    if (URL.parse(e.APP_URL)?.origin !== URL.parse(e.BETTER_AUTH_URL)?.origin) {
       ctx.addIssue({ code: 'custom', path: ['BETTER_AUTH_URL'], message: 'Must have the same origin as APP_URL' });
     }
   });

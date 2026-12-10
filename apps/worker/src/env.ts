@@ -1,4 +1,4 @@
-import { DEV_ONLY_SIGNING_SECRET } from '@watchdog/core';
+import { DEV_ONLY_SIGNING_SECRET, smtpUrlProblem } from '@watchdog/core';
 import { z } from 'zod';
 
 export const WORKER_ROLES = ['engine', 'notifier', 'jobs'] as const;
@@ -66,27 +66,36 @@ const EnvSchema = z
       z
         .url({ protocol: /^https?$/ })
         .refine((u) => {
-          const url = new URL(u);
-          return url.username === '' && url.password === '';
+          // URL.parse, not new URL: Zod still runs this after z.url() fails, and the TypeError would carry
+          // the token into the startup crash. Malformed values are already reported by z.url().
+          const url = URL.parse(u);
+          return url === null || (url.username === '' && url.password === '');
         }, 'Put the token in the path, not as user:password@')
         .optional(),
     ),
+    // Set by the Docker images (section M12). Never set it yourself.
+    WATCHDOG_IMAGE: z.stringbool().default(false),
   })
   .superRefine((e, ctx) => {
-    if (e.NODE_ENV !== 'production') return;
     const refuse = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
+    // development and test relax the SSRF and key guards, so a deployed image refuses them even if
+    // .env.production says otherwise.
+    if (e.WATCHDOG_IMAGE && e.NODE_ENV !== 'production') refuse('NODE_ENV', 'Must be production in a Docker image');
+    if (e.NODE_ENV !== 'production') return;
+    const smtp = smtpUrlProblem(e.SMTP_URL);
+    if (smtp) refuse('SMTP_URL', smtp);
     if (e.ALLOW_PRIVATE_TARGETS)
       refuse('ALLOW_PRIVATE_TARGETS', 'ALLOW_PRIVATE_TARGETS must never be true in production');
     if (e.SIGNING_SECRET === DEV_ONLY_SIGNING_SECRET) {
       refuse('SIGNING_SECRET', 'The development placeholder is not allowed in production');
     }
     if (e.FAKE_PROVIDERS_URL) refuse('FAKE_PROVIDERS_URL', 'Must not be set in production');
-    if (e.EXTERNAL_HEARTBEAT_URL && new URL(e.EXTERNAL_HEARTBEAT_URL).protocol !== 'https:')
+    const isHttps = (u: string) => URL.parse(u)?.protocol === 'https:';
+    if (e.EXTERNAL_HEARTBEAT_URL && !isHttps(e.EXTERNAL_HEARTBEAT_URL))
       refuse('EXTERNAL_HEARTBEAT_URL', 'Must be https:// in production');
     // Links in alerts (feedback, channel verification) are built from APP_URL and carry signed tokens.
-    if (new URL(e.APP_URL).protocol !== 'https:') refuse('APP_URL', 'Must be https:// in production');
-    if (new URL(e.TELEGRAM_API_BASE).protocol !== 'https:')
-      refuse('TELEGRAM_API_BASE', 'Must be https:// in production');
+    if (!isHttps(e.APP_URL)) refuse('APP_URL', 'Must be https:// in production');
+    if (!isHttps(e.TELEGRAM_API_BASE)) refuse('TELEGRAM_API_BASE', 'Must be https:// in production');
   });
 
 export type Env = z.infer<typeof EnvSchema>;

@@ -195,6 +195,29 @@ describe('engine', () => {
     expect(deps.stats.checks).toBeGreaterThanOrEqual(1);
   });
 
+  // Section M12 definition of done: a deploy (SIGTERM, then up to stop_grace_period) loses no checks.
+  it('finishes and records a check that is running when the worker is told to stop, and claims nothing new', async () => {
+    const { id, dueAt } = await insertMonitor({ url: target.url('/slow/1500'), timeout_ms: 10_000 });
+    target.resetPeakInFlight();
+    const deps = engine();
+    const abort = new AbortController();
+    const loop = runScheduler(deps, abort.signal);
+    const deadline = performance.now() + 5000;
+    while (target.peakInFlight() === 0) {
+      if (performance.now() > deadline) throw new Error('the check never reached the target');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    abort.abort();
+    const late = await insertMonitor(); // due while the worker waits for the running check: never claimed
+    await loop;
+
+    expect(await checksOf(id)).toMatchObject([{ ok: true, status_code: 200 }]);
+    const m = await db.selectFrom('monitors').selectAll().where('id', '=', id).executeTakeFirstOrThrow();
+    expect(m.claim_id).toBeNull();
+    expect(m.next_check_at.getTime()).toBe(dueAt.getTime() + 300_000);
+    expect(await checksOf(late.id)).toEqual([]);
+  });
+
   it('masks a secret header the target echoes into a failure message', async () => {
     const deps = engine();
     const id = randomUUID();

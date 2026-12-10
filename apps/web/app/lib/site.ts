@@ -11,8 +11,11 @@ export const STATUS_SLUG: string | null = import.meta.env.VITE_STATUS_SLUG || nu
 
 /** What WatchdogBot sends as its User-Agent. Keep in step with the worker's PROBE_USER_AGENT. */
 export const BOT_USER_AGENT = `WatchdogBot/1.0 (+${SITE_URL}/bot)`;
-/** The checking server's public addresses, published before launch (M12 deploys the server). */
-export const BOT_IPS: readonly string[] = [];
+/** The checking server's public addresses (VITE_BOT_IPS, comma-separated), set at build time once it exists. */
+export const BOT_IPS: readonly string[] = (import.meta.env.VITE_BOT_IPS ?? '')
+  .split(',')
+  .map((ip) => ip.trim())
+  .filter(Boolean);
 /** Shown at the top of each legal page. */
 export const LEGAL_UPDATED = '9 December 2026';
 

@@ -14,6 +14,13 @@ const valid = {
   EMAIL_FROM_ACCOUNT: 'Watchdog <account@test.example>',
   SIGNING_SECRET: 's'.repeat(32),
 };
+const production = {
+  ...valid,
+  NODE_ENV: 'production',
+  APP_URL: 'https://watchdog.example',
+  BETTER_AUTH_URL: 'https://watchdog.example',
+  SMTP_URL: 'smtps://user:pass@smtp.example.in:465',
+};
 
 describe('loadEnv', () => {
   it('fills defaults for optional variables', () => {
@@ -81,14 +88,30 @@ describe('loadEnv', () => {
     expect(() => loadEnv(prod)).toThrow(/BETTER_AUTH_URL: Must have the same origin as APP_URL/);
   });
 
-  it('accepts matching https URLs and a real secret in production', () => {
-    const prod = {
-      ...valid,
-      NODE_ENV: 'production',
-      APP_URL: 'https://watchdog.example',
-      BETTER_AUTH_URL: 'https://watchdog.example',
-    };
-    expect(loadEnv(prod).NODE_ENV).toBe('production');
+  it('accepts matching https URLs, a real secret and SMTP over TLS in production', () => {
+    expect(loadEnv(production).NODE_ENV).toBe('production');
+  });
+
+  it('refuses plain smtp:// in production, where STARTTLS can be stripped and reset links read', () => {
+    expect(() => loadEnv({ ...production, SMTP_URL: 'smtp://smtp.example.in:587' })).toThrow(
+      /SMTP_URL: Must be smtps:\/\/, or smtp:\/\/ with \?requireTLS=true/,
+    );
+  });
+
+  it('names a malformed SMTP_URL without printing it, so the password stays out of startup logs', () => {
+    const attempt = () => loadEnv({ ...production, SMTP_URL: 'smtps://user:hunter2-secret@[bad:465' });
+    expect(attempt).toThrow(/SMTP_URL: /);
+    expect(attempt).not.toThrow(TypeError);
+    expect(attempt).not.toThrow(/hunter2-secret/);
+  });
+
+  it('refuses development or test inside a Docker image, where they would relax the SSRF guard', () => {
+    for (const NODE_ENV of ['development', 'test']) {
+      expect(() => loadEnv({ ...valid, NODE_ENV, WATCHDOG_IMAGE: '1' })).toThrow(
+        /NODE_ENV: Must be production in a Docker image/,
+      );
+    }
+    expect(loadEnv({ ...production, WATCHDOG_IMAGE: '1' }).WATCHDOG_IMAGE).toBe(true);
   });
 
   it('refuses ALLOW_PRIVATE_TARGETS=true in production', () => {

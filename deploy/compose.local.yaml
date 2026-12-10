@@ -1,0 +1,30 @@
+# The production stack on your own machine (section M12 "Try it yourself"); deploy/try-local.sh runs it
+# on top of compose.prod.yaml. What differs from a server: only HTTPS, on 127.0.0.1:8443, with Caddy's
+# own CA for https://localhost, and Mailpit catching email over STARTTLS with a throwaway CA, because
+# production refuses plain SMTP.
+services:
+  caddy:
+    ports: !override ['127.0.0.1:8443:443']
+
+  api:
+    environment:
+      NODE_EXTRA_CA_CERTS: /certs/ca.crt
+    volumes: ['${TRY_LOCAL_DIR:?}/certs/ca.crt:/certs/ca.crt:ro']
+    depends_on: [mailpit]
+
+  worker:
+    environment:
+      NODE_EXTRA_CA_CERTS: /certs/ca.crt
+    volumes: ['${TRY_LOCAL_DIR:?}/certs/ca.crt:/certs/ca.crt:ro']
+    depends_on: [mailpit]
+
+  mailpit:
+    image: axllent/mailpit:v1.34.0
+    environment:
+      MP_SMTP_TLS_CERT: /certs/mailpit.crt
+      MP_SMTP_TLS_KEY: /certs/mailpit.key
+      MP_SMTP_REQUIRE_STARTTLS: 'true'
+    volumes: ['${TRY_LOCAL_DIR:?}/certs:/certs:ro']
+    # Reachable by the API and the worker; `edge` only so the inbox can be published.
+    networks: [api_db, worker_db, edge]
+    ports: ['127.0.0.1:18025:8025']

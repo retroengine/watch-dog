@@ -11,12 +11,15 @@ Two rules hold everywhere:
 Shorthand used below:
 
 ```bash
-psql() { docker exec -i watchdog-postgres psql -U watchdog -d watchdog -c "$1"; }   # production: M12 adds an SSH tunnel
+psql() { docker exec -i watchdog-postgres psql -U watchdog -d watchdog -c "$1"; }   # local
+# Production, on the server in /srv/watchdog (no database port is ever published):
+dc() { TAG=$(tail -n 1 deploys.log | cut -d' ' -f2) docker compose -f compose.prod.yaml --env-file .env.production "$@"; }
+psql() { dc exec -T postgres psql -U watchdog -d watchdog -c "$1"; }
 curl -s localhost:9465/metrics | grep '^watchdog_'    # worker metrics (internal port, never public)
 curl -s localhost:9464/metrics | grep '^http_request' # API metrics
 ```
 
-Logs: the `pnpm dev` terminal locally; once deployed (M12), `docker compose logs --since 30m worker` or `api`.
+Logs: the `pnpm dev` terminal locally; in production `dc logs --since 30m worker` (or `api`, `caddy`). Server setup and deploys: [deploy.md](deploy.md).
 Admin pages: `/admin/system` (doctor report, job states, outbox, counts), `/admin/hosts` (blocked hosts, top targets), `/admin` (users), `/admin/audit`.
 
 ## Alerts you can receive
@@ -267,17 +270,40 @@ If the doctor's "ran at" time on `/admin/system` is old, no process with `WORKER
 
 **Afterwards.** Top targets shows the host's rate down. `/admin/hosts` shows the suspended count.
 
+## Rolling back a bad deploy
+
+**Notice.** Errors or failing smoke test right after a deploy. **Fix.** Deploy the previous SHA from `deploys.log`: `TAG=<previous sha> ./deploy.sh`. Migrations are written so the previous release still works after them (section M12 step 8); if the bad release's migration itself is the problem, fix forward with a new migration, never by editing or reverting an applied one. **Afterwards.** Find the cause before deploying the bad SHA again.
+
 ## Restoring from backup
 
-Backups and a monthly restore drill arrive in M12. Until then this is the shape of a restore. Never restore over the live database first.
+Nightly encrypted backups go to object storage (`deploy/backup.sh`, [deploy.md](deploy.md#6-backups)). The age private key is on your machine, not the server.
+
+**The monthly drill** (also after any change to the schema or the backup script). On your machine:
 
 ```bash
-pg_dump -Fc -U watchdog watchdog > watchdog.dump                    # the backup (M12 automates it)
-createdb -U watchdog watchdog_restore && pg_restore -U watchdog -d watchdog_restore watchdog.dump
-DATABASE_URL=postgres://.../watchdog_restore pnpm db:migrate         # brings an older dump up to date
+BACKUP_REMOTE=<remote>:watchdog-backups AGE_IDENTITY=~/keys/watchdog-backup.txt TAG=<deployed sha> deploy/restore-drill.sh
 ```
 
-Point a test instance at `watchdog_restore` with the **same `ENCRYPTION_KEYS`** as when the dump was taken. Without them, stored secret headers and channel configs can't be decrypted, so keep the keys backed up separately from the database. Sign in, open a monitor and a channel, and wait for the doctor's next report on `/admin/system`: every check should be 0. Only then switch over.
+It restores the newest backup into a scratch PostgreSQL, applies the release's migrations, and runs the doctor as of the backup's time (exit 1 if a guarantee is broken). Write the time it printed below. That time is how long a real restore takes before anything else.
+
+| Date | Backup | Restore + migrate + doctor    | Result |
+| ---- | ------ | ----------------------------- | ------ |
+|      |        | TBD: first drill after launch |        |
+
+**A real restore** (the server is gone, or the data is damaged). Never restore over the live database first.
+
+1. A server with the same setup ([deploy.md](deploy.md) sections 1 and 3), **the same `ENCRYPTION_KEYS`** from your password manager (without them stored secret headers and channel configs can't be decrypted), and the stack stopped: `dc stop api worker`.
+2. Fetch and decrypt the backup on your machine (`rclone copyto …`, `age --decrypt --identity …`), copy the dump to the server, then:
+
+```bash
+dc exec -T postgres dropdb -U watchdog --if-exists watchdog_restore
+dc exec -T postgres createdb -U watchdog watchdog_restore
+dc exec -T postgres pg_restore -U watchdog -d watchdog_restore --no-owner --exit-on-error < backup.dump
+```
+
+3. Point `DATABASE_URL` at `watchdog_restore` (or rename the databases), run `./deploy.sh` with the current SHA (it migrates), and wait for the doctor's next report on `/admin/system`: every check should be 0.
+
+**Afterwards.** Checks missed while down are gone (nothing measured them); incidents that were open resume. Tell users through the status page.
 
 ## Rotating a leaked secret
 
@@ -293,6 +319,8 @@ Restart the API and the worker after any change. Both read the same values.
 - **`BETTER_AUTH_SECRET`**: set a new value, restart the API, and end every session with `psql 'DELETE FROM session'`. Everyone signs in again.
 - **`TELEGRAM_BOT_TOKEN`**: revoke it with BotFather, set the new token, and restart the worker. It is the same bot, so linked chats keep working.
 - **A webhook channel's signing secret**: rotation isn't built yet. The owner deletes the channel, creates it again (a new `whsec_` secret is shown once), and updates their receiver.
-- **Database password, server keys**: M12.
+- **Database password**: `dc exec postgres psql -U watchdog -c "ALTER USER watchdog PASSWORD '<new>'"`, put the new value in `.env.postgres` and in `DATABASE_URL` in `.env.production`, then `dc up -d --force-recreate api worker`.
+- **Deploy SSH key**: make a new key pair, replace the public half in `deploy`'s `authorized_keys` and the `DEPLOY_SSH_KEY` secret. Your own SSH key: the same, in your `authorized_keys`.
+- **The backup key**: make a new one with `age-keygen`, change `BACKUP_AGE_RECIPIENT` in the crontab. Old backups still need the old private key until they age out (4 weeks).
 
 Afterwards, search the logs and the git history for the old value. Pino redacts auth headers, cookies, tokens and channel configs, but a value pasted elsewhere won't be covered.
