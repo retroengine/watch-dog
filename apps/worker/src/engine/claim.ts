@@ -6,7 +6,8 @@ import type { ClaimedMonitor } from './types';
  * Claims up to `limit` due monitors with a lease (section M5 step 1). SKIP LOCKED lets several engines
  * claim at once without overlapping. Moving next_check_at forward is the lease: if this engine dies, the
  * monitor is due again when the lease ends. claim_id identifies this claim, so a late result from an
- * old claim can be recognised and discarded.
+ * old claim can be recognised and discarded. Every type: for a heartbeat, being due means its deadline
+ * passed without a ping (section M13 A step 3).
  */
 export async function claimDueMonitors(db: Db, limit: number, leaseSeconds = 120): Promise<ClaimedMonitor[]> {
   if (limit <= 0) return [];
@@ -17,7 +18,6 @@ export async function claimDueMonitors(db: Db, limit: number, leaseSeconds = 120
       WHERE next_check_at <= now()
         AND NOT is_paused
         AND suspended_reason IS NULL
-        AND type = 'http' -- TCP and heartbeat checks arrive in M13
       ORDER BY next_check_at
       LIMIT ${limit}
       FOR UPDATE SKIP LOCKED

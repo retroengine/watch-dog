@@ -2,6 +2,7 @@ import type { ChannelConfig } from '@watchdog/core';
 import { sendDiscord } from './discord';
 import { sendEmail } from './email';
 import { sendSlack } from './slack';
+import { sendPush } from './push';
 import { sendTelegram } from './telegram';
 import type { Outgoing, SenderDeps, SendResult } from './types';
 import { sendWebhook } from './webhook';
@@ -23,6 +24,8 @@ export async function sendTo(config: ChannelConfig, out: Outgoing, deps: SenderD
         return await sendSlack(out, config, deps);
       case 'webhook':
         return await sendWebhook(out, config, deps);
+      case 'push':
+        return await sendPush(out, config, deps);
     }
   } catch {
     return { ok: false, permanent: false, error: 'Sending failed unexpectedly' };

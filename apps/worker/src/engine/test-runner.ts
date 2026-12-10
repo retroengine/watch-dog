@@ -11,7 +11,7 @@ import {
 } from '@watchdog/core';
 import { listen, type Db } from '@watchdog/db';
 import { probeHttp, type ProbeDeps, type ProbeResult } from '@watchdog/probe';
-import { CreateMonitor, type TestRunResult } from '@watchdog/shared';
+import { CreateHttpMonitor, type TestRunResult } from '@watchdog/shared';
 import { sql } from 'kysely';
 import type { Logger } from 'pino';
 import { blockedHopMessage } from './blocked-hosts';
@@ -118,7 +118,7 @@ export function createTestRunner(deps: TestRunnerDeps) {
   async function execute(run: ClaimedRun): Promise<void> {
     try {
       const stored = run.input as StoredTestRunInput;
-      const monitor = CreateMonitor.parse({ ...stored.monitor, secretHeaders: [] });
+      const monitor = CreateHttpMonitor.parse({ ...stored.monitor, secretHeaders: [] });
       // The same host key as the engine: no brackets, no trailing dot, so `host.` can't dodge the bucket.
       const host = hostOf(new URL(monitor.url));
       const take = deps.hostRate.tryTake(host);

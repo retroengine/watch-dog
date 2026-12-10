@@ -1,15 +1,14 @@
 import {
-  causeAt,
+  applyTransitionEffects,
   certificateStep,
   countsTowardThresholds,
-  downWasSent,
   enqueueAlert,
-  isInMaintenance,
+  heartbeatDeadline,
   MONITOR_EVENTS_CHANNEL,
+  monitorTargetLabel,
   nextCheckAt,
   notifyAlerts,
-  openIncident,
-  resolveIncident,
+  scheduleOf,
   SLOW_STREAK,
   slowStep,
   transition,
@@ -17,8 +16,8 @@ import {
   type MonitorState,
   type MonitorStatus,
   type Settings,
+  type Transition,
 } from '@watchdog/core';
-import type { FailureReason } from '@watchdog/shared';
 import { sql } from 'kysely';
 import type { CheckOutcome, ClaimedMonitor, EngineDeps } from './types';
 
@@ -40,38 +39,38 @@ export async function deferClaim(deps: EngineDeps, claim: ClaimedMonitor, delayM
 const ms = (n: number | null | undefined) => (typeof n === 'number' ? Math.round(n) : null);
 
 export function toCheckRow(monitorId: string, outcome: CheckOutcome, region: string) {
-  const { result: r, verdict: v } = outcome;
-  const t = r.timings;
+  const { facts: f, verdict: v } = outcome;
+  const t = f.timings;
   return {
     monitor_id: monitorId,
     checked_at: outcome.startedAt,
     ok: v.ok,
     slow: v.ok ? v.slow : false,
     failure_reason: v.ok ? null : v.reason,
-    status_code: r.ok ? r.statusCode : null,
+    status_code: f.statusCode,
     total_ms: ms(t.totalMs),
     dns_ms: ms(t.dnsMs),
     connect_ms: ms(t.connectMs),
     tls_ms: ms(t.tlsMs),
     server_ms: ms(t.serverMs),
     download_ms: ms(t.downloadMs),
-    response_bytes: r.ok ? r.body.wireBytes : null,
-    redirect_count: r.redirects.length,
-    resolved_ip: r.ok ? r.remoteAddress : null,
-    tls_version: r.ok ? (r.tls?.protocol ?? null) : null,
+    response_bytes: f.wireBytes,
+    redirect_count: f.redirectCount,
+    resolved_ip: f.remoteAddress,
+    tls_version: f.tls?.protocol ?? null,
     error_message: v.ok ? null : v.message.slice(0, 500),
     region,
   };
 }
 
 function summarize(outcome: CheckOutcome) {
-  const { result: r, verdict: v } = outcome;
+  const { facts: f, verdict: v } = outcome;
   return {
     ok: v.ok,
     slow: v.ok ? v.slow : false,
     reason: v.ok ? null : v.reason,
-    statusCode: r.ok ? r.statusCode : null,
-    totalMs: ms(r.timings.totalMs),
+    statusCode: f.statusCode,
+    totalMs: ms(f.timings.totalMs),
     checkedAt: outcome.startedAt.toISOString(),
   };
 }
@@ -95,15 +94,30 @@ const settingsOf = (m: LockedMonitor): Settings => ({
 
 /** The check as the alert payload states it: never secrets (messages were redacted in run-check). */
 function checkFacts(outcome: CheckOutcome): NonNullable<AlertPayload['check']> {
-  const { result: r, verdict: v } = outcome;
+  const { facts: f, verdict: v } = outcome;
   return {
     at: outcome.startedAt.toISOString(),
     ok: v.ok,
     reason: v.ok ? null : v.reason,
     message: v.ok ? null : v.message,
-    statusCode: r.ok ? r.statusCode : null,
-    totalMs: ms(r.timings.totalMs),
+    statusCode: f.statusCode,
+    totalMs: ms(f.timings.totalMs),
   };
+}
+
+/**
+ * When to check next. A heartbeat's next "check" is its next deadline, counted from now (section M13 A):
+ * whether this was a miss or not, the next ping is expected one schedule step later.
+ */
+function nextCheck(
+  deps: EngineDeps,
+  m: LockedMonitor,
+  claim: ClaimedMonitor,
+  now: Date,
+  t: Pick<Transition, 'nextCheck'>,
+) {
+  if (m.type === 'heartbeat') return heartbeatDeadline(scheduleOf(m), m.heartbeat_grace_seconds ?? 0, now);
+  return nextCheckAt(claim.due_at, now, t.nextCheck.delaySeconds, t.nextCheck.mode, deps.random);
 }
 
 /**
@@ -141,14 +155,14 @@ export async function applyResult(deps: EngineDeps, claim: ClaimedMonitor, outco
       .execute();
 
     // Decide.
-    const { verdict, result } = outcome;
+    const { verdict, facts } = outcome;
     const now = new Date();
     const counts = countsTowardThresholds(
       verdict.ok ? { ok: true } : { ok: false, reason: verdict.reason },
       deps.health.isHealthy(),
     );
     const t = transition(stateOf(monitor), { ok: verdict.ok, at: outcome.startedAt, counts }, settingsOf(monitor));
-    const tls = result.ok ? result.tls : null;
+    const tls = facts.tls;
     const cert = certificateStep({
       validTo: tls ? new Date(tls.validTo) : null,
       now,
@@ -161,57 +175,31 @@ export async function applyResult(deps: EngineDeps, claim: ClaimedMonitor, outco
       m.slow_alerts,
     );
 
-    // Act.
-    const facts = { monitor: { id: m.id, name: m.name, url: m.url }, check: checkFacts(outcome) };
-    const alert = (kind: 'down' | 'recovered' | 'ssl_expiring' | 'slow', incidentId: string | null, extra = {}) =>
-      enqueueAlert(trx, { kind, userId: m.user_id, monitorId: m.id, incidentId, payload: { ...facts, ...extra } });
-    let incidentId = m.current_incident_id;
-    let alerted = false;
-
-    if (t.event === 'opened') {
-      const silenced = await (deps.isInMaintenance ?? isInMaintenance)(trx, m, outcome.startedAt);
-      const reason: FailureReason = verdict.ok ? 'unknown' : verdict.reason;
-      const cause = await causeAt(trx, m.id, t.incidentStartedAt, reason);
-      incidentId = await openIncident(trx, m, {
-        startedAt: t.incidentStartedAt,
-        confirmedAt: outcome.startedAt,
-        cause,
-        lastError: verdict.ok ? null : verdict.message.slice(0, 500),
-        snapshot: outcome.snapshot,
-        inMaintenance: silenced,
+    // Act: the incident and its down/recovered alerts (shared with heartbeat pings), then this check's own.
+    const target = monitorTargetLabel(m);
+    const check = checkFacts(outcome);
+    const payload = { monitor: { id: m.id, name: m.name, url: target }, check };
+    const alert = (kind: 'ssl_expiring' | 'slow', extra = {}) =>
+      enqueueAlert(trx, {
+        kind,
+        userId: m.user_id,
+        monitorId: m.id,
+        incidentId: null,
+        payload: { ...payload, ...extra },
       });
-      // In maintenance: the incident is recorded but nobody is paged, and so never told it recovered.
-      if (!silenced) {
-        alerted = await alert('down', incidentId, {
-          incident: {
-            id: incidentId,
-            startedAt: t.incidentStartedAt.toISOString(),
-            confirmedAt: outcome.startedAt.toISOString(),
-            resolvedAt: null,
-            cause,
-          },
-        });
-      }
-    }
-    if (t.event === 'resolved' && incidentId) {
-      const resolved = await resolveIncident(trx, incidentId, t.resolvedAt);
-      // Only recover what was announced (guarantee 6).
-      if (resolved && (await downWasSent(trx, incidentId))) {
-        const sent = await alert('recovered', incidentId, {
-          incident: {
-            id: incidentId,
-            startedAt: resolved.started_at.toISOString(),
-            confirmedAt: resolved.confirmed_at.toISOString(),
-            resolvedAt: resolved.resolved_at?.toISOString() ?? null,
-            cause: resolved.cause as FailureReason,
-          },
-        });
-        alerted ||= sent;
-      }
-      incidentId = null;
-    }
+    const effects = await applyTransitionEffects(trx, {
+      monitor: m,
+      target,
+      transition: t,
+      check,
+      at: outcome.startedAt,
+      snapshot: outcome.snapshot,
+      isInMaintenance: deps.isInMaintenance,
+    });
+    const incidentId = effects.incidentId;
+    let alerted = effects.alerted;
     if (cert.alert && tls) {
-      const sent = await alert('ssl_expiring', null, {
+      const sent = await alert('ssl_expiring', {
         certificate: {
           daysLeft: cert.alert.daysLeft,
           threshold: cert.alert.threshold,
@@ -232,7 +220,7 @@ export async function applyResult(deps: EngineDeps, claim: ClaimedMonitor, outco
         .limit(SLOW_STREAK)
         .execute();
       const recentMs = recent.map((r) => r.total_ms).filter((v): v is number => v !== null);
-      alerted = (await alert('slow', null, { slow: { thresholdMs: m.slow_threshold_ms, recentMs } })) || alerted;
+      alerted = (await alert('slow', { slow: { thresholdMs: m.slow_threshold_ms, recentMs } })) || alerted;
     }
 
     // Save.
@@ -254,7 +242,7 @@ export async function applyResult(deps: EngineDeps, claim: ClaimedMonitor, outco
         consecutive_slow: slow.consecutiveSlow,
         degraded: slow.degraded,
         ...(outcome.learnedHeadFallback ? { config: sql`jsonb_set(config, '{headFallback}', 'true')` } : {}),
-        next_check_at: nextCheckAt(claim.due_at, now, t.nextCheck.delaySeconds, t.nextCheck.mode, deps.random),
+        next_check_at: nextCheck(deps, monitor, claim, now, t),
         claim_id: null,
         updated_at: now,
       })

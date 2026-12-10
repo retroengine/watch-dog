@@ -4,7 +4,7 @@ import { createDb, type Db } from '@watchdog/db';
 import { createTestDatabase, type TestDatabase } from '@watchdog/db/testing';
 import { startMockTarget, type MockTarget } from '@watchdog/mock-target';
 import { MAX_BODY_BYTES, type ProbeDeps, type Resolver } from '@watchdog/probe';
-import { CreateMonitor, type MonitorTestRunInput } from '@watchdog/shared';
+import { CreateHttpMonitor, type MonitorTestRunInput } from '@watchdog/shared';
 import { sql } from 'kysely';
 import pino from 'pino';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
@@ -71,7 +71,7 @@ async function newUser(): Promise<string> {
 }
 
 function request(url: string, extra: Partial<MonitorTestRunInput['monitor']> = {}): MonitorTestRunInput {
-  return { kind: 'monitor', monitor: CreateMonitor.parse({ name: 't', type: 'http', url, ...extra }) };
+  return { kind: 'monitor', monitor: CreateHttpMonitor.parse({ name: 't', type: 'http', url, ...extra }) };
 }
 
 describe('test runner', () => {
@@ -79,7 +79,7 @@ describe('test runner', () => {
     const userId = await newUser();
     const { id } = await queueTestRun({ db, keys, targetPolicy: relaxed }, userId, {
       ...request(target.url('/headers')),
-      monitor: CreateMonitor.parse({
+      monitor: CreateHttpMonitor.parse({
         name: 't',
         type: 'http',
         url: target.url('/headers'),
@@ -131,7 +131,7 @@ describe('test runner', () => {
     const userId = await newUser();
     const { id } = await queueTestRun({ db, keys, targetPolicy: relaxed }, userId, {
       kind: 'monitor',
-      monitor: CreateMonitor.parse({
+      monitor: CreateHttpMonitor.parse({
         name: 't',
         type: 'http',
         url: target.url('/json/degraded'),
@@ -290,7 +290,7 @@ describe('test runner', () => {
     const secret = 'edge-secret-0123456789abcdef';
     const { id } = await queueTestRun({ db, keys, targetPolicy: relaxed }, userId, {
       kind: 'monitor',
-      monitor: CreateMonitor.parse({
+      monitor: CreateHttpMonitor.parse({
         name: 't',
         type: 'http',
         url: target.url('/echo-header?name=x-api-key&pad=2030'),
@@ -327,7 +327,7 @@ describe('test runner', () => {
     const otherKeys = parseKeyRing(`t:${Buffer.alloc(32, 9).toString('base64')}`, 't');
     const bad = await queueTestRun({ db, keys: otherKeys, targetPolicy: relaxed }, userId, {
       ...request(target.url('/ok')),
-      monitor: CreateMonitor.parse({
+      monitor: CreateHttpMonitor.parse({
         name: 't',
         type: 'http',
         url: target.url('/ok'),
