@@ -1,5 +1,8 @@
 name: ci
 on: [push, pull_request]
+# Read-only unless a job asks for more (the images job publishes packages).
+permissions:
+  contents: read
 
 jobs:
   check:
@@ -43,3 +46,71 @@ jobs:
           path: |
             tools/e2e/test-results
             tools/e2e/playwright-report
+
+  # Section M12 step 10: the three images, tagged with the commit SHA (never `latest`). Pull requests build
+  # them without pushing, so a broken Dockerfile can't reach main; pushes to main publish them to GHCR.
+  images:
+    needs: [check, e2e]
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        app: [api, worker, web]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - if: github.event_name == 'push'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: apps/${{ matrix.app }}/Dockerfile
+          push: ${{ github.event_name == 'push' }}
+          tags: ghcr.io/${{ github.repository_owner }}/watchdog-${{ matrix.app }}:${{ github.sha }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          # Public, build-time settings for the web image (repository variables; empty until you set them).
+          build-args: |
+            VITE_SITE_URL=${{ vars.SITE_URL }}
+            VITE_STATUS_SLUG=${{ vars.STATUS_SLUG }}
+            VITE_BOT_IPS=${{ vars.BOT_IPS }}
+          cache-from: type=gha,scope=${{ matrix.app }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.app }}
+
+  # Deploys main to the server after you approve it: the `production` environment has you as its required
+  # reviewer. Off until the DEPLOY_HOST repository variable is set (see docs/runbook.md, "First deploy").
+  deploy:
+    needs: images
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_HOST != ''
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    env:
+      TARGET: ${{ vars.DEPLOY_USER }}@${{ vars.DEPLOY_HOST }}
+      SITE_URL: ${{ vars.SITE_URL }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Copy the compose file and scripts
+        run: scp compose.prod.yaml deploy/deploy.sh deploy/backup.sh "$TARGET:/srv/watchdog/"
+      - name: Deploy (pull, migrate, up, ready)
+        run: ssh "$TARGET" "cd /srv/watchdog && TAG=${{ github.sha }} ./deploy.sh"
+      - name: Smoke test
+        run: deploy/smoke.sh "$SITE_URL"
