@@ -92,6 +92,13 @@ export interface AuditLog {
   target_type: string;
 }
 
+export interface BlockedHosts {
+  created_at: Generated<Timestamp>;
+  created_by: string | null;
+  host: string;
+  reason: string;
+}
+
 export interface CheckRollupsDaily {
   apdex_satisfied: number;
   apdex_tolerating: number;
@@ -148,6 +155,15 @@ export interface ContactMessages {
   ip: string | null;
   message: string;
   name: string;
+}
+
+export interface Feedback {
+  created_at: Generated<Timestamp>;
+  id: Generated<Int8>;
+  kind: string;
+  message: string;
+  page: string | null;
+  user_id: string | null;
 }
 
 export interface Incidents {
@@ -342,10 +358,12 @@ export interface DB {
   alert_deliveries: AlertDeliveries;
   alert_events: AlertEvents;
   audit_log: AuditLog;
+  blocked_hosts: BlockedHosts;
   check_rollups_daily: CheckRollupsDaily;
   check_rollups_hourly: CheckRollupsHourly;
   checks: Checks;
   contact_messages: ContactMessages;
+  feedback: Feedback;
   incidents: Incidents;
   job_state: JobState;
   maintenance_windows: MaintenanceWindows;

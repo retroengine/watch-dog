@@ -8,6 +8,7 @@ import * as m0006 from './0006_incidents_and_alerts';
 import * as m0007 from './0007_telegram_links';
 import * as m0008 from './0008_rollups';
 import * as m0009 from './0009_public';
+import * as m0010 from './0010_admin_and_feedback';
 
 // One line per migration, in order. A static list lets esbuild bundle the migrator (section 10.2).
 export const migrations: Record<string, Migration> = {
@@ -20,4 +21,5 @@ export const migrations: Record<string, Migration> = {
   '0007_telegram_links': m0007,
   '0008_rollups': m0008,
   '0009_public': m0009,
+  '0010_admin_and_feedback': m0010,
 };
