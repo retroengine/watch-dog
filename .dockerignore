@@ -1,0 +1,13 @@
+# Section M12 step 2: the build context is the repository root. Never send secrets or local builds.
+.git
+.env*
+**/node_modules
+**/dist
+**/build
+**/.react-router
+**/coverage
+**/test-results
+**/playwright-report
+tools/mock-target/.certs
+observability
+docs

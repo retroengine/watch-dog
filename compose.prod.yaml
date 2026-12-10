@@ -1,0 +1,75 @@
+# Section M12 step 4: production on one server. Run from /srv/watchdog, with TAG set to a commit SHA:
+#   TAG=<sha> docker compose -f compose.prod.yaml --env-file .env.production up -d
+# deploy/deploy.sh does the whole deploy (pull, migrate, up, check /api/ready).
+#
+# Networks: Caddy and the API share `edge`. PostgreSQL is only on `api_db` and `worker_db`, internal networks
+# with no route out. The worker reaches PostgreSQL and, through `probe`, the internet, but never Caddy or the
+# API: a check that got past the SSRF guard still couldn't reach them.
+# No database port is published: use `docker compose exec postgres psql` or an SSH tunnel.
+
+services:
+  caddy:
+    image: ${IMAGE_PREFIX:-ghcr.io/retroengine/watchdog}-web:${TAG:?set TAG to the commit SHA to deploy}
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:?set SITE_DOMAIN in .env.production}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env.production}
+    ports: ['80:80', '443:443', '443:443/udp']
+    volumes: [caddy_data:/data, caddy_config:/config]
+    networks: [edge]
+    depends_on: [api]
+    restart: unless-stopped
+
+  api:
+    image: ${IMAGE_PREFIX:-ghcr.io/retroengine/watchdog}-api:${TAG:?set TAG to the commit SHA to deploy}
+    env_file: ${ENV_FILE:-.env.production}
+    networks: [edge, api_db]
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/api/ready').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: unless-stopped
+
+  worker:
+    image: ${IMAGE_PREFIX:-ghcr.io/retroengine/watchdog}-worker:${TAG:?set TAG to the commit SHA to deploy}
+    env_file: ${ENV_FILE:-.env.production}
+    networks: [worker_db, probe]
+    # On SIGTERM the engine stops claiming and lets running checks finish (up to 35 s). Without this,
+    # Docker kills it after 10 s, mid-check; leases would retry those checks, but late.
+    stop_grace_period: 40s
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:17
+    env_file: ${POSTGRES_ENV_FILE:-.env.postgres}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [api_db, worker_db]
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}']
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+networks:
+  edge: {}
+  api_db:
+    internal: true
+  worker_db:
+    internal: true
+  probe: {}
+
+volumes:
+  pgdata: {}
+  caddy_data: {}
+  caddy_config: {}
