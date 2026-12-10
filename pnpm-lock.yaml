@@ -232,6 +232,9 @@ importers:
       kysely:
         specifier: ^0.29.9
         version: 0.29.9
+      nodemailer:
+        specifier: ^10.6.0
+        version: 10.6.0
       pg:
         specifier: ^8.23.1
         version: 8.23.1
@@ -260,6 +263,9 @@ importers:
       '@watchdog/seed':
         specifier: workspace:*
         version: link:../../tools/seed
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
       pino-pretty:
         specifier: ^13.2.0
         version: 13.2.0
@@ -345,6 +351,12 @@ importers:
       kysely:
         specifier: ^0.29.9
         version: 0.29.9
+      nodemailer:
+        specifier: ^10.6.0
+        version: 10.6.0
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
       pino:
         specifier: ^10.4.0
         version: 10.4.0
@@ -361,6 +373,9 @@ importers:
       '@watchdog/seed':
         specifier: workspace:*
         version: link:../../tools/seed
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
       pino-pretty:
         specifier: ^13.2.0
         version: 13.2.0
@@ -6844,6 +6859,7 @@ snapshots:
       '@types/node': 24.19.2
     transitivePeerDependencies:
       - msw
+    optional: true
 
   which@2.0.2:
     dependencies:
