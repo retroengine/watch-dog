@@ -14,18 +14,18 @@ The hard part is not sending HTTP requests. It is **being right**: no false alar
 
 ## Progress Tracker
 
-- [ ] M0 Project setup and tooling
-- [ ] M1 The safe probe and the mock target
-- [ ] M2 API foundation and database
-- [ ] M3 Authentication, profiles and plans
-- [ ] M4 Monitors API, quotas and test runs
-- [ ] M5 Check engine: scheduling, rules and results
-- [ ] M6 Monitor state, incidents and the alert outbox
-- [ ] M7 Notifier and alert channels
-- [ ] M8 Statistics and data lifecycle
-- [ ] M9 Web app: dashboard and live updates
-- [ ] M10 Public site, status pages and badges
-- [ ] M11 Admin, abuse protection and self-monitoring
+- [x] M0 Project setup and tooling
+- [x] M1 The safe probe and the mock target
+- [x] M2 API foundation and database
+- [x] M3 Authentication, profiles and plans
+- [x] M4 Monitors API, quotas and test runs
+- [x] M5 Check engine: scheduling, rules and results
+- [x] M6 Monitor state, incidents and the alert outbox
+- [x] M7 Notifier and alert channels
+- [x] M8 Statistics and data lifecycle
+- [x] M9 Web app: dashboard and live updates
+- [x] M10 Public site, status pages and badges
+- [x] M11 Admin, abuse protection and self-monitoring
 - [ ] M12 Deployment and launch
 - [ ] M13 More checks and channels
 - [ ] M14 Load testing and benchmarks

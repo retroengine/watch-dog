@@ -50,3 +50,7 @@ pnpm vitest run --project integration   # needs Docker running
 ```
 
 CI (GitHub Actions) runs lint, typecheck, tests and build on every push.
+
+## Deploying
+
+Production is one server running `compose.prod.yaml`, with Caddy in front. CI builds the three images on every push to `main` and tags them with the commit SHA. A deploy (pull, migrate, start, check) waits for approval. To try the production stack on your machine, run `deploy/try-local.sh up`, then open https://localhost:8443. Setup, secrets, backups and the launch checklist are in [docs/deploy.md](docs/deploy.md). What to do when something breaks is in [docs/runbook.md](docs/runbook.md).
