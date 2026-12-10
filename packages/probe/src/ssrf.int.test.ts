@@ -1,6 +1,9 @@
 import { startMockTarget, type MockTarget } from '@watchdog/mock-target';
+import https from 'node:https';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createGuardedAgent, getJson } from './get-json';
 import { postJson } from './post-json';
+import { probeTcp } from './tcp-probe';
 import { expectFailure, expectOk, probe, tableResolver, testDeps } from './test-helpers';
 
 // `internal` stands for a private service on 127.0.0.1 that must never receive a connection.
@@ -297,5 +300,106 @@ describe('SSRF guard for postJson', () => {
       expectOk(await probe(deps, entry.url('/redirect/3'), { beforeNewHost: allow(asked) }));
       expect(asked).toEqual([]);
     });
+  });
+});
+
+// TCP port checks (section M13 B): the same rules, without a URL. Any port is allowed, so the address
+// rules are the whole guard.
+describe('SSRF guard for TCP checks', () => {
+  const tcp = (deps: ReturnType<typeof testDeps>, host: string) => probeTcp(host, port, 2000, deps);
+
+  it('blocks every form of an internal address before any connection is made', async () => {
+    const { resolver } = tableResolver({
+      'evil.test': ['127.0.0.1'],
+      'mixed.test': ['93.184.215.14', '127.0.0.1'],
+      'v6.test': ['::1'],
+      'mapped.test': ['::ffff:127.0.0.1'],
+      'metadata.test': ['169.254.169.254'],
+      'both-families.test': ['127.0.0.2', '::1'],
+    });
+    const deps = testDeps({ ...strict, allowAnyPort: false }, { resolver });
+    const hosts = [
+      '127.0.0.1',
+      '2130706433',
+      '0x7f.1',
+      '127.1',
+      '0177.0.0.1',
+      '0.0.0.0',
+      '0',
+      '::1',
+      '::',
+      '::ffff:127.0.0.1',
+      '::ffff:7f00:1',
+      '::127.0.0.1',
+      '64:ff9b::7f00:1',
+      '2002:7f00:1::',
+      'localhost',
+      'localhost.',
+      'ｌｏｃａｌｈｏｓｔ',
+      '１２７.０.０.１',
+      '127。0。0。1',
+      '%31%32%37.0.0.1',
+      'evil.test',
+      'evil.test.',
+      'mixed.test',
+      'v6.test',
+      'mapped.test',
+      'metadata.test',
+      '169.254.169.254',
+      'both-families.test',
+    ];
+    const before = internal.connectionCount();
+    for (const host of hosts) {
+      const r = await tcp(deps, host);
+      expect(r.ok, host).toBe(false);
+      if (!r.ok) expect(r.reason, host).toBe('blocked_target');
+    }
+    expect(internal.connectionCount() - before).toBe(0);
+  });
+
+  it('refuses hosts that smuggle a port, a path or credentials', async () => {
+    const deps = testDeps(strict);
+    for (const host of ['127.0.0.2:22', '127.0.0.2/x', 'user@127.0.0.2', '[::1]', 'a b', '']) {
+      const r = await tcp(deps, host);
+      expect(r.ok, host).toBe(false);
+    }
+  });
+
+  it('connects to an allowed address on any port, and sends nothing', async () => {
+    const deps = testDeps(strict);
+    const before = entry.connectionCount();
+    const r = await tcp(deps, '127.0.0.2');
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.remoteAddress).toBe('127.0.0.2');
+      expect(r.timings.connectMs).toBeGreaterThanOrEqual(0);
+    }
+    expect(entry.connectionCount() - before).toBe(1);
+  });
+});
+
+// The daily jobs (RDAP, section M13 E) and web push (section M13 F) make requests too.
+describe('SSRF guard for getJson and the guarded agent', () => {
+  it('blocks getJson to a name that resolves to an internal address', async () => {
+    const { resolver } = tableResolver({ 'rdap.evil.test': ['127.0.0.1'] });
+    const before = internal.connectionCount();
+    const r = expectFailure(
+      await getJson(`http://rdap.evil.test:${port}/ok`, { timeoutMs: 2000 }, testDeps(strict, { resolver })),
+    );
+    expect(r.reason).toBe('blocked_target');
+    expect(internal.connectionCount() - before).toBe(0);
+  });
+
+  it('refuses, in the push agent, a name that resolves to an internal address', async () => {
+    const { resolver } = tableResolver({ 'push.evil.test': ['127.0.0.1'] });
+    const agent = createGuardedAgent(testDeps(strict, { resolver }), 2000);
+    const before = internal.connectionCount();
+    const error = await new Promise<Error>((resolve) => {
+      https
+        .get(`https://push.evil.test:${port}/`, { agent }, () => resolve(new Error('connected')))
+        .on('error', resolve);
+    });
+    expect(error.message).toMatch(/not allowed|private|blocked/i);
+    expect(internal.connectionCount() - before).toBe(0);
   });
 });
