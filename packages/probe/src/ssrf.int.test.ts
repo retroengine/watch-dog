@@ -210,4 +210,92 @@ describe('SSRF guard for postJson', () => {
     expect(echoed.headers['content-length']).toBe(String(signed.length));
     expect(echoed.headers['x-signature']).toBe(`len=${signed.length}`);
   });
+
+  describe('beforeNewHost (per-host budgets for redirect hops, M11)', () => {
+    const allow = (asked: string[]) => (host: string) => {
+      asked.push(host);
+      return { ok: true as const };
+    };
+    const redirectTo = (target: string) => entry.url(`/redirect-to?url=${encodeURIComponent(target)}`);
+
+    it('asks before following a redirect to a new host, and sends nothing there when refused', async () => {
+      const { resolver } = tableResolver({ 'other.test': ['127.0.0.2'] });
+      const deps = testDeps(strict, { resolver });
+      const asked: string[] = [];
+      const before = entry.requests().length;
+      const r = expectFailure(
+        await probe(deps, redirectTo(`http://other.test:${port}/ok`), {
+          beforeNewHost: (host) => {
+            asked.push(host);
+            return { ok: false, reason: 'redirect_not_followed', message: 'other.test has no budget left' };
+          },
+        }),
+      );
+      expect(asked).toEqual(['other.test']);
+      expect(r.reason).toBe('redirect_not_followed'); // the caller's reason and message reach the result
+      expect(r.message).toBe('other.test has no budget left');
+      expect(r.redirects).toHaveLength(1);
+      expect(entry.requests().slice(before)).toHaveLength(1); // only the first request, never /ok
+    });
+
+    it('follows the redirect when the new host is allowed', async () => {
+      const { resolver } = tableResolver({ 'other.test': ['127.0.0.2'] });
+      const deps = testDeps(strict, { resolver });
+      const asked: string[] = [];
+      const r = expectOk(
+        await probe(deps, redirectTo(`http://other.test:${port}/ok`), { beforeNewHost: allow(asked) }),
+      );
+      expect(asked).toEqual(['other.test']);
+      expect(r.statusCode).toBe(200);
+    });
+
+    it('asks with the host as monitors store it: lower case, without the trailing dot', async () => {
+      const { resolver } = tableResolver({ 'other.test': ['127.0.0.2'], 'other.test.': ['127.0.0.2'] });
+      const deps = testDeps(strict, { resolver });
+      const asked: string[] = [];
+      expectOk(await probe(deps, redirectTo(`http://OTHER.test.:${port}/ok`), { beforeNewHost: allow(asked) }));
+      expect(asked).toEqual(['other.test']); // the same key as target_host, so the dot can't dodge a budget
+    });
+
+    it('counts a host and the same host with a trailing dot as one host', async () => {
+      const { resolver } = tableResolver({ 'a.test': ['127.0.0.2'], 'a.test.': ['127.0.0.2'] });
+      const deps = testDeps(strict, { resolver });
+      const asked: string[] = [];
+      const start = `http://a.test:${port}/redirect-to?url=${encodeURIComponent(`http://a.test.:${port}/ok`)}`;
+      expectOk(await probe(deps, start, { beforeNewHost: allow(asked) }));
+      expect(asked).toEqual([]); // already contacted: charging it again would bill one host twice
+    });
+
+    it('can only refuse: a hop it allows to a name that resolves to an internal address is still blocked', async () => {
+      const { resolver } = tableResolver({ 'sneaky.test': ['127.0.0.1'] });
+      const deps = testDeps(strict, { resolver });
+      const asked: string[] = [];
+      const before = internal.connectionCount();
+      const r = expectFailure(
+        await probe(deps, redirectTo(`http://sneaky.test:${port}/ok`), { beforeNewHost: allow(asked) }),
+      );
+      expect(asked).toEqual(['sneaky.test']); // asked, and allowed...
+      expect(r.reason).toBe('blocked_target'); // ...but the lookup still refuses the internal address
+      expect(internal.connectionCount() - before).toBe(0);
+    });
+
+    it('never asks about a redirect that fails the target rules, and never connects there', async () => {
+      const deps = testDeps(strict);
+      const asked: string[] = [];
+      const before = internal.connectionCount();
+      const r = expectFailure(
+        await probe(deps, redirectTo(`http://127.0.0.1:${port}/ok`), { beforeNewHost: allow(asked) }),
+      );
+      expect(r.reason).toBe('blocked_target');
+      expect(asked).toEqual([]);
+      expect(internal.connectionCount() - before).toBe(0);
+    });
+
+    it('does not ask again for redirects within hosts it already contacted', async () => {
+      const deps = testDeps(strict);
+      const asked: string[] = [];
+      expectOk(await probe(deps, entry.url('/redirect/3'), { beforeNewHost: allow(asked) }));
+      expect(asked).toEqual([]);
+    });
+  });
 });

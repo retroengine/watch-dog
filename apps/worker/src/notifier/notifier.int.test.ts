@@ -582,6 +582,30 @@ describe('notifier safety', () => {
     expect(target.connectionCount()).toBe(before);
   });
 
+  it('stops posting to a webhook once an admin blocks its host, for alerts and channel tests', async () => {
+    const user = await newUser();
+    const monitor = await newMonitor(user.id);
+    const config = hookConfig();
+    const channelId = await addChannel(user.id, config, [monitor]);
+    await db.insertInto('blocked_hosts').values({ host: 'hook.test', reason: 'Abuse' }).execute();
+    try {
+      await alert(user.id, monitor);
+      const before = target.connectionCount();
+      await notifier().runOnce();
+      const [d] = await deliveries(channelId);
+      expect(d).toMatchObject({ status: 'skipped', last_error: "The webhook's site is blocked on Watchdog." });
+
+      const id = await queueTest(user.id, channelId);
+      await notifier().runChannelTestsOnce();
+      expect(await run(id)).toMatchObject({
+        result: { ok: false, message: "The webhook's site is blocked on Watchdog." },
+      });
+      expect(target.connectionCount()).toBe(before);
+    } finally {
+      await db.deleteFrom('blocked_hosts').where('host', '=', 'hook.test').execute();
+    }
+  });
+
   it('fails a channel test to a private address and leaves the channel unverified', async () => {
     const user = await newUser();
     const channelId = await addChannel(user.id, hookConfig(), [], false);

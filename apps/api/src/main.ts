@@ -1,4 +1,4 @@
-import { createSmtpMailer } from '@watchdog/core';
+import { createSmtpMailer, serveMetrics } from '@watchdog/core';
 import { createDb } from '@watchdog/db';
 import { createApp } from './app';
 import { createAuth } from './auth';
@@ -6,6 +6,7 @@ import { loadEnv } from './env';
 import { createEventsHub } from './live/events-hub';
 import { listenForEvents } from './live/listen-events';
 import { createLogger } from './logger';
+import { createApiMetrics } from './metrics';
 import { buildSecurity } from './security';
 
 const env = loadEnv(process.env);
@@ -17,7 +18,14 @@ const { keys, targetPolicy } = buildSecurity(env);
 const events = createEventsHub();
 const listener = listenForEvents(env.DATABASE_URL, events, logger);
 
-const server = createApp({ db, env, logger, auth, mailer, keys, targetPolicy, events }).listen(env.PORT, () =>
+const metrics = env.API_METRICS_PORT > 0 ? createApiMetrics(pool) : undefined;
+const metricsServer = metrics ? serveMetrics(metrics.registry, env.API_METRICS_PORT, env.METRICS_HOST) : null;
+void metricsServer?.then(
+  () => logger.info(`api metrics on ${env.METRICS_HOST}:${env.API_METRICS_PORT}`),
+  (err: unknown) => logger.error({ err }, 'metrics server failed to start'),
+);
+
+const server = createApp({ db, env, logger, auth, mailer, keys, targetPolicy, events, metrics }).listen(env.PORT, () =>
   logger.info(`api listening on :${env.PORT}`),
 );
 
@@ -29,6 +37,10 @@ function stop(signal: string) {
   // Open SSE streams never finish by themselves; end them so server.close() can complete.
   events.close();
   void listener.stop();
+  void metricsServer?.then(
+    (m) => m.close(),
+    () => undefined,
+  );
   // Stop accepting connections and let in-flight requests finish; force-close stragglers after 10 s.
   const force = setTimeout(() => server.closeAllConnections(), 10_000);
   force.unref();

@@ -17,9 +17,12 @@ import { userRateLimit } from './middleware/rate-limit';
 import { requestId } from './middleware/request-id';
 import { requireUser } from './middleware/require-user';
 import { createTtlCache } from './public/ttl-cache';
+import type { ApiMetrics } from './metrics';
+import { adminRouter } from './routes/admin';
 import { badgeRouter, badgeSettingsRouter } from './routes/badges';
 import { channelsRouter } from './routes/channels';
 import { eventsRouter } from './routes/events';
+import { feedbackRouter } from './routes/feedback';
 import { healthRouter } from './routes/health';
 import { incidentsRouter } from './routes/incidents';
 import { linksRouter } from './routes/links';
@@ -51,6 +54,8 @@ export type AppDeps = {
   contactLimitPerHour?: number;
   /** How long a public status page is cached (default 30 s). */
   publicStatusTtlMs?: number;
+  /** Request metrics (section M11 step 2); main.ts serves them on the internal metrics port. */
+  metrics?: ApiMetrics;
 };
 
 /** Builds the app from its dependencies. Never reads process.env or opens connections (main.ts does). */
@@ -70,6 +75,8 @@ export function createApp(deps: AppDeps): Express {
       },
     }),
   );
+
+  if (deps.metrics) app.use(deps.metrics.middleware);
 
   // Better Auth reads the raw body itself, so it must come before express.json() (section 16.7).
   // Express 5 wildcards need a name.
@@ -99,6 +106,8 @@ export function createApp(deps: AppDeps): Express {
     badgeSettingsRouter(deps),
     testRunsRouter(deps),
     eventsRouter(deps),
+    feedbackRouter(deps),
+    adminRouter(deps),
   );
 
   app.use(notFound);

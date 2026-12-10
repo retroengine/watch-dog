@@ -1,4 +1,11 @@
-import { FAILURE_REASON_TEXT, STATS_RANGES, type MonitorDto, type MonitorStatsDto, type StatsRange } from '@watchdog/shared';
+import {
+  FAILURE_REASON_TEXT,
+  STATS_RANGES,
+  SUSPENDED_REASON_TEXT,
+  type MonitorDto,
+  type MonitorStatsDto,
+  type StatsRange,
+} from '@watchdog/shared';
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { BadgeCard } from '~/components/badge-card';
@@ -18,7 +25,13 @@ export function meta() {
   return [{ title: 'Monitor · Watchdog' }];
 }
 
-const RANGE_LABEL: Record<StatsRange, string> = { '24h': '24 hours', '7d': '7 days', '30d': '30 days', '90d': '90 days', '1y': '1 year' };
+const RANGE_LABEL: Record<StatsRange, string> = {
+  '24h': '24 hours',
+  '7d': '7 days',
+  '30d': '30 days',
+  '90d': '90 days',
+  '1y': '1 year',
+};
 const isRange = (v: string | null): v is StatsRange => (STATS_RANGES as readonly string[]).includes(v ?? '');
 
 // Framework-required default export (section M9 step 7).
@@ -92,6 +105,7 @@ function Header({ monitor: m, timeZone }: { monitor: MonitorDto; timeZone: strin
           </Button>
         </div>
       </div>
+      {m.suspendedReason && <Notice tone="warn">{SUSPENDED_REASON_TEXT[m.suspendedReason]}</Notice>}
       {m.lastCheck && !m.lastCheck.ok && m.lastCheck.reason && (
         <Notice tone="error">
           {FAILURE_REASON_TEXT[m.lastCheck.reason]}
@@ -99,7 +113,11 @@ function Header({ monitor: m, timeZone }: { monitor: MonitorDto; timeZone: strin
         </Notice>
       )}
       {confirming && (
-        <div role="alertdialog" aria-labelledby="delete-title" className="rounded-xl border border-down/40 bg-down-soft p-4">
+        <div
+          role="alertdialog"
+          aria-labelledby="delete-title"
+          className="rounded-xl border border-down/40 bg-down-soft p-4"
+        >
           <p id="delete-title" className="font-medium">
             Delete “{m.name}”?
           </p>
@@ -109,7 +127,9 @@ function Header({ monitor: m, timeZone }: { monitor: MonitorDto; timeZone: strin
               variant="danger"
               busy={remove.isPending}
               autoFocus
-              onClick={() => remove.mutate(undefined, { onSuccess: () => void navigate('/dashboard', { replace: true }) })}
+              onClick={() =>
+                remove.mutate(undefined, { onSuccess: () => void navigate('/dashboard', { replace: true }) })
+              }
             >
               Delete monitor
             </Button>
@@ -135,7 +155,11 @@ function StatsSection({ id, timeZone }: { id: string; timeZone: string }) {
         <h2 id="stats-heading" className="text-lg font-semibold">
           Performance
         </h2>
-        <div role="radiogroup" aria-label="Time range" className="inline-flex rounded-lg border border-border bg-surface p-0.5">
+        <div
+          role="radiogroup"
+          aria-label="Time range"
+          className="inline-flex rounded-lg border border-border bg-surface p-0.5"
+        >
           {STATS_RANGES.map((r) => (
             <button
               key={r}
@@ -161,7 +185,10 @@ function StatsSection({ id, timeZone }: { id: string; timeZone: string }) {
       ) : stats.isError ? (
         <ErrorState error={stats.error} retry={() => void stats.refetch()} />
       ) : (
-        <div className={stats.isPlaceholderData ? 'opacity-60 transition-opacity' : ''} aria-busy={stats.isPlaceholderData}>
+        <div
+          className={stats.isPlaceholderData ? 'opacity-60 transition-opacity' : ''}
+          aria-busy={stats.isPlaceholderData}
+        >
           <StatCards stats={stats.data} />
           <Card className="mt-4">
             <h3 className="mb-3 text-sm font-medium text-muted">Response time · last {RANGE_LABEL[range]}</h3>
@@ -195,13 +222,25 @@ function StatsSection({ id, timeZone }: { id: string; timeZone: string }) {
 
       <Card>
         <h3 className="mb-3 text-sm font-medium text-muted">Uptime per day · last 90 days ({timeZone})</h3>
-        {bars.isPending ? <Skeleton className="h-10" /> : bars.isError ? <ErrorState error={bars.error} /> : <UptimeBars days={bars.data.days} />}
+        {bars.isPending ? (
+          <Skeleton className="h-10" />
+        ) : bars.isError ? (
+          <ErrorState error={bars.error} />
+        ) : (
+          <UptimeBars days={bars.data.days} />
+        )}
       </Card>
     </section>
   );
 }
 
-const APDEX_TEXT = { excellent: 'Excellent', good: 'Good', fair: 'Fair', poor: 'Poor', unacceptable: 'Unacceptable' } as const;
+const APDEX_TEXT = {
+  excellent: 'Excellent',
+  good: 'Good',
+  fair: 'Fair',
+  poor: 'Poor',
+  unacceptable: 'Unacceptable',
+} as const;
 
 function StatCards({ stats: s }: { stats: MonitorStatsDto }) {
   const budgetLeft = s.errorBudget.allowedMs - s.errorBudget.usedMs;
@@ -292,11 +331,21 @@ function RecentChecks({ id, timeZone }: { id: string; timeZone: string }) {
             <caption className="sr-only">The latest checks, newest first</caption>
             <thead className="text-left text-xs text-muted">
               <tr className="border-b border-border">
-                <th scope="col" className="px-4 py-2 font-medium">Time ({timeZone})</th>
-                <th scope="col" className="px-4 py-2 font-medium">Result</th>
-                <th scope="col" className="px-4 py-2 font-medium">Status</th>
-                <th scope="col" className="px-4 py-2 text-right font-medium">Total</th>
-                <th scope="col" className="hidden px-4 py-2 text-right font-medium md:table-cell">Server</th>
+                <th scope="col" className="px-4 py-2 font-medium">
+                  Time ({timeZone})
+                </th>
+                <th scope="col" className="px-4 py-2 font-medium">
+                  Result
+                </th>
+                <th scope="col" className="px-4 py-2 font-medium">
+                  Status
+                </th>
+                <th scope="col" className="px-4 py-2 text-right font-medium">
+                  Total
+                </th>
+                <th scope="col" className="hidden px-4 py-2 text-right font-medium md:table-cell">
+                  Server
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -306,7 +355,9 @@ function RecentChecks({ id, timeZone }: { id: string; timeZone: string }) {
                   <td className="px-4 py-2">
                     <StatusBadge status={c.ok ? (c.slow ? 'slow' : 'up') : 'down'} />
                     {!c.ok && c.failureReason && (
-                      <span className="ml-2 text-xs text-muted">{c.errorMessage ?? FAILURE_REASON_TEXT[c.failureReason]}</span>
+                      <span className="ml-2 text-xs text-muted">
+                        {c.errorMessage ?? FAILURE_REASON_TEXT[c.failureReason]}
+                      </span>
                     )}
                   </td>
                   <td className="num px-4 py-2">{c.statusCode ?? '—'}</td>

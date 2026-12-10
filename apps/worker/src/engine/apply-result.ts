@@ -129,6 +129,7 @@ export async function applyResult(deps: EngineDeps, claim: ClaimedMonitor, outco
       .executeTakeFirst();
     if (!m || claim.claim_id === null) {
       deps.stats.staleResults++;
+      deps.metrics?.staleResult();
       return false;
     }
     const monitor = { ...m, due_at: claim.due_at };

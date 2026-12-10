@@ -12,8 +12,11 @@ const MAX_CLAIM = 50;
  */
 export async function checkAndRecord(deps: EngineDeps, monitor: ClaimedMonitor): Promise<void> {
   try {
-    deps.stats.scheduleLagMs.push(Date.now() - new Date(monitor.due_at).getTime());
-    if (deps.stats.scheduleLagMs.length > 1000) deps.stats.scheduleLagMs.shift();
+    const now = Date.now();
+    const lagMs = now - new Date(monitor.due_at).getTime();
+    deps.stats.lag.push({ at: now, ms: lagMs });
+    if (deps.stats.lag.length > 1000) deps.stats.lag.shift();
+    deps.metrics?.observeLag(lagMs);
     const take = deps.hostRate.tryTake(monitor.target_host ?? '');
     if (!take.ok) {
       await deferClaim(deps, monitor, take.retryAfterMs);
@@ -25,7 +28,15 @@ export async function checkAndRecord(deps: EngineDeps, monitor: ClaimedMonitor):
       await deferClaim(deps, monitor, 5000 + (deps.random ?? Math.random)() * 5000);
       return;
     }
-    if (await applyResult(deps, monitor, outcome)) deps.stats.checks++;
+    if ('redirectDeferMs' in outcome) {
+      // A redirect led to a host whose rate budget is used up: try again once it has refilled.
+      await deferClaim(deps, monitor, outcome.redirectDeferMs);
+      return;
+    }
+    if (await applyResult(deps, monitor, outcome)) {
+      deps.stats.checks++;
+      deps.metrics?.checkRecorded(outcome);
+    }
   } catch (err) {
     deps.logger.error({ err, monitorId: monitor.id }, 'check pipeline failed');
   }
@@ -58,12 +69,15 @@ export async function runScheduler(deps: EngineDeps, signal: AbortSignal): Promi
     if (free <= 0) {
       // Every slot is busy: wait for one to free up (or a second). Without an await here the loop
       // would spin forever, blocking the event loop so no check could ever finish.
+      // lastLoopAt is not refreshed here: a loop whose slots never free up is stuck, and the dead man's
+      // switch must stop vouching for it. A freed slot leads to a claim, which refreshes it.
       await Promise.race([deps.limiter.whenSlotFreed(), sleepUnlessAborted(1000, signal)]);
       continue;
     }
     let claimed: ClaimedMonitor[];
     try {
       claimed = await claimDueMonitors(deps.db, free, deps.leaseSeconds);
+      deps.stats.lastLoopAt = Date.now(); // the dead man's switch vouches only for a loop that reaches the database
     } catch (err) {
       deps.logger.error({ err }, 'claim failed; backing off');
       await sleepUnlessAborted(5000, signal);

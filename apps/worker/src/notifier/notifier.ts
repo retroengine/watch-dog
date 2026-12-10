@@ -1,5 +1,7 @@
 import {
   ALERTS_CHANNEL,
+  hostOf,
+  isHostBlocked,
   openChannelConfig,
   recordAudit,
   renderAlert,
@@ -24,6 +26,13 @@ import { Limiter } from '../engine/limiter';
 import { sendTo, type Outgoing, type SenderDeps, type SendResult, type WebhookEvent } from './channels';
 import { MAX_ATTEMPTS, retryDelayMs } from './retry';
 
+const BLOCKED_WEBHOOK = "The webhook's site is blocked on Watchdog.";
+
+/** Prometheus hooks (section M11 step 2). `latencyMs`: sent minus incident confirmed, for sent deliveries. */
+export type NotifierMetrics = {
+  delivery(channel: string, status: 'sent' | 'retry' | 'failed' | 'skipped', latencyMs?: number): void;
+};
+
 export type NotifierDeps = {
   db: Db;
   keys: KeyRing;
@@ -34,6 +43,7 @@ export type NotifierDeps = {
   random?: () => number;
   /** Messages per channel per hour (section M7 step 3). */
   maxPerHour?: number;
+  metrics?: NotifierMetrics;
 };
 
 /** Three or more `down` (or `recovered`) deliveries for one channel in a batch become one summary. */
@@ -225,11 +235,13 @@ export function createNotifier(deps: NotifierDeps) {
       UPDATE alert_deliveries AS d SET status = 'skipped', last_error = ${reason}, locked_until = NULL
       WHERE ${fenced(list)}
     `.execute(deps.db);
+    for (const d of list) deps.metrics?.delivery(d.channel.type, 'skipped');
   }
 
   /** Records one message's outcome for all its deliveries, and the channel's health, in one transaction. */
   async function record(channelId: string, list: Delivery[], result: SendResult, now = new Date()): Promise<void> {
     type Broken = { userId: string; label: string; error: string };
+    const retried = new Set<string>();
     const becameBroken = await deps.db.transaction().execute(async (trx): Promise<Broken | null> => {
       if (result.ok) {
         await sql`
@@ -254,6 +266,7 @@ export function createNotifier(deps: NotifierDeps) {
         if (delay === null) final.push(d);
         else retry.push({ d, at: new Date(now.getTime() + delay) });
       }
+      for (const r of retry) retried.add(r.d.id);
       if (retry.length > 0) {
         await sql`
           UPDATE alert_deliveries AS d
@@ -292,6 +305,11 @@ export function createNotifier(deps: NotifierDeps) {
       }
       return null;
     });
+    // Counted after the commit, so a rolled-back outcome is never reported.
+    for (const d of list) {
+      if (result.ok) deps.metrics?.delivery(d.channel.type, 'sent', now.getTime() - d.eventAt.getTime());
+      else deps.metrics?.delivery(d.channel.type, retried.has(d.id) ? 'retry' : 'failed');
+    }
     if (becameBroken) await tellOwner(channelId, becameBroken);
   }
 
@@ -343,6 +361,10 @@ export function createNotifier(deps: NotifierDeps) {
     return new Set(rows.map((r) => r.id));
   }
 
+  async function webhookHostBlocked(config: ChannelConfig): Promise<boolean> {
+    return config.type === 'webhook' && isHostBlocked(deps.db, hostOf(new URL(config.url)));
+  }
+
   async function deliverChannel(channelId: string, claimed: Delivery[]): Promise<void> {
     const owned = await renewLease(claimed);
     const list = claimed.filter((d) => owned.has(d.id));
@@ -366,6 +388,8 @@ export function createNotifier(deps: NotifierDeps) {
     } catch {
       return record(channelId, live, { ok: false, permanent: true, error: 'The channel settings could not be read' });
     }
+    // Blocking a host stops webhooks to it too, not only monitors (section M11 step 1).
+    if (await webhookHostBlocked(config)) return markSkipped(live, BLOCKED_WEBHOOK);
 
     const messages = messagesFor(live, config.type);
     let allowance = maxPerHour - (await sentLastHour(channelId));
@@ -479,6 +503,7 @@ export function createNotifier(deps: NotifierDeps) {
         : undefined;
     if (!row) return { ok: false, message: 'The channel no longer exists.' };
     const config = openChannelConfig(deps.keys, row);
+    if (await webhookHostBlocked(config)) return { ok: false, message: BLOCKED_WEBHOOK };
     const verifyUrl =
       config.type === 'email' && row.verified_at === null
         ? `${deps.appUrl}/links/verify-channel?token=${signLink(deps.signingSecret, 'verify_channel', row.id)}`

@@ -1,4 +1,4 @@
-/** Why a check failed (section 8.11). The same list feeds Zod schemas and the database CHECK constraint. */
+/** Why a check failed (section 8.11). The same list feeds the Zod schemas and the metrics' reason label. */
 export const FAILURE_REASONS = [
   'blocked_target',
   'dns',
@@ -11,6 +11,7 @@ export const FAILURE_REASONS = [
   'protocol',
   'too_many_redirects',
   'redirect_loop',
+  'redirect_not_followed',
   'status',
   'keyword',
   'json',
@@ -36,6 +37,8 @@ export const FAILURE_REASON_TEXT: Record<FailureReason, string> = {
   protocol: 'The server sent an invalid response.',
   too_many_redirects: 'The page redirected too many times.',
   redirect_loop: 'The page redirects in a loop.',
+  redirect_not_followed:
+    "The site answered with a redirect to a site Watchdog already checks as often as it allows, so it wasn't followed. This check doesn't count as down.",
   status: 'The server answered with an unexpected status code.',
   keyword: 'The expected text was not on the page.',
   json: 'The JSON response did not match the rules.',

@@ -9,6 +9,7 @@ import { sql } from 'kysely';
 import pino from 'pino';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { HostRateLimiter } from './host-rate';
+import { RedirectBudget } from './redirect-budget';
 import { HostLimiter, Limiter } from './limiter';
 import { runOnce } from './scheduler';
 import { ALWAYS_HEALTHY, newStats, type EngineDeps } from './types';
@@ -33,6 +34,7 @@ const engine = (): EngineDeps => ({
   limiter: new Limiter(20),
   hostLimiter: new HostLimiter(2),
   hostRate: new HostRateLimiter(1000, { burst: 1000 }),
+  redirectRate: new RedirectBudget(1000, { burst: 1000 }),
   logger: pino({ level: 'silent' }),
   region: 'test',
   stats: newStats(),

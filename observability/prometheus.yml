@@ -1,0 +1,14 @@
+# Section M11 step 2. Local development: the API and worker run on the host, so Prometheus (in Docker)
+# scrapes them through host.docker.internal; start them with METRICS_HOST=0.0.0.0. In production (M12)
+# the targets are the Compose service names on the internal network, and these ports are never published.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: watchdog-api
+    static_configs:
+      - targets: ['host.docker.internal:9464']
+  - job_name: watchdog-worker
+    static_configs:
+      - targets: ['host.docker.internal:9465']

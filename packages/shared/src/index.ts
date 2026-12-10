@@ -12,3 +12,5 @@ export * from './schemas/maintenance';
 export * from './schemas/status-pages';
 export * from './schemas/contact';
 export * from './schemas/badge';
+export * from './schemas/admin';
+export * from './schemas/feedback';

@@ -4,7 +4,17 @@ import { CheckIcon, DownIcon, PauseIcon, PlusIcon } from '~/components/icons';
 import { IncidentLine } from '~/components/incident-line';
 import { byAttention, MonitorRow } from '~/components/monitor-row';
 import { displayStatus } from '~/components/status-badge';
-import { ButtonLink, Card, EmptyState, ErrorState, Loading, Notice, PageHeader, QuotaMeter, Skeleton } from '~/components/ui';
+import {
+  ButtonLink,
+  Card,
+  EmptyState,
+  ErrorState,
+  Loading,
+  Notice,
+  PageHeader,
+  QuotaMeter,
+  Skeleton,
+} from '~/components/ui';
 import { formatUptime } from '~/lib/format';
 import { useCurrentUser } from '~/lib/me-context';
 import { useChannels, useIncidents, useMonitors, useSummary } from '~/lib/queries';
@@ -57,7 +67,9 @@ function BrokenChannelsBanner() {
     <div className="mb-6">
       <Notice tone="warn">
         <strong className="font-medium">
-          {broken.length === 1 ? `“${broken[0]?.label}” is not delivering alerts.` : `${broken.length} alert channels are not delivering alerts.`}
+          {broken.length === 1
+            ? `“${broken[0]?.label}” is not delivering alerts.`
+            : `${broken.length} alert channels are not delivering alerts.`}
         </strong>{' '}
         <Link to="/channels" className="underline underline-offset-2">
           Check your channels
@@ -74,7 +86,7 @@ function SummaryCards({ monitors }: { monitors: MonitorDto[] }) {
   const tiles = [
     { label: 'Up', value: up, Icon: CheckIcon, className: 'text-up' },
     { label: 'Down', value: count('down'), Icon: DownIcon, className: 'text-down' },
-    { label: 'Paused', value: count('paused'), Icon: PauseIcon, className: 'text-idle' },
+    { label: 'Paused', value: count('paused') + count('suspended'), Icon: PauseIcon, className: 'text-idle' },
   ];
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-6">

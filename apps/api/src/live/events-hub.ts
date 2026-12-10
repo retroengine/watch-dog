@@ -12,6 +12,9 @@ export type EventsHub = ReturnType<typeof createEventsHub>;
 /** What the worker NOTIFYs on `monitor_events`: the browser's event plus whose monitor it is. */
 const Notification = MonitorEvent.extend({ userId: z.string().min(1) });
 
+/** What disabling an account NOTIFYs (section M11 step 1): its sessions ended, so its streams end too. */
+const SignedOut = z.object({ userId: z.string().min(1), signedOut: z.literal(true) }).strict();
+
 /**
  * Fans the single LISTEN connection out to each user's open streams (section M9 step 1). The hub holds no
  * database connection itself: `listenForEvents` feeds it, and tests can feed it directly.
@@ -41,6 +44,13 @@ export function createEventsHub(options: { maxStreamsPerUser?: number } = {}) {
       try {
         parsed = JSON.parse(payload);
       } catch {
+        return;
+      }
+      const signedOut = SignedOut.safeParse(parsed);
+      if (signedOut.success) {
+        const set = subscribers.get(signedOut.data.userId);
+        subscribers.delete(signedOut.data.userId);
+        for (const stream of set ?? []) stream.end();
         return;
       }
       const result = Notification.safeParse(parsed);

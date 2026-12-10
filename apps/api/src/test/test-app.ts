@@ -10,6 +10,7 @@ import { createEventsHub, type EventsHub } from '../live/events-hub';
 import { loadEnv } from '../env';
 import { buildSecurity } from '../security';
 import type { Logger } from '../logger';
+import type { ApiMetrics } from '../metrics';
 
 export const APP_URL = 'http://localhost:5173';
 export const silentLogger = pino({ level: 'silent' });
@@ -59,6 +60,7 @@ export function buildApp(
     livePingMs?: number;
     contactLimitPerHour?: number;
     publicStatusTtlMs?: number;
+    metrics?: ApiMetrics;
     env?: Record<string, string>;
   } = {},
 ): BuiltApp {
@@ -85,6 +87,7 @@ export function buildApp(
     publicStatusTtlMs: options.publicStatusTtlMs,
     rateLimitPerMinute: options.rateLimitPerMinute,
     linkRateLimitPerMinute: options.linkRateLimitPerMinute,
+    metrics: options.metrics,
   });
   return {
     app,

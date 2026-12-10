@@ -14,7 +14,8 @@ import { sql, type Selectable } from 'kysely';
 import { recordAudit } from '../accounts/audit';
 import { verifyLink, type KeyRing } from '../crypto';
 import { isUuid } from '../monitors/types';
-import { assertTargetAllowed, type TargetPolicy } from '../targets';
+import { assertHostNotBlocked } from '../admin/blocked-hosts';
+import { assertTargetAllowed, hostOf, type TargetPolicy } from '../targets';
 import { displayFor, isChannelType, sealChannelConfig, type ChannelConfig } from './config';
 
 export type ChannelRow = Selectable<DB['alert_channels']>;
@@ -130,10 +131,13 @@ export async function createChannel(
     case 'slack':
       config = { type: input.type, webhookUrl: input.webhookUrl };
       break;
-    case 'webhook':
+    case 'webhook': {
+      const url = assertTargetAllowed(input.url, deps.targetPolicy);
+      await assertHostNotBlocked(deps.db, hostOf(url));
       secret = `whsec_${randomBytes(24).toString('base64url')}`;
-      config = { type: 'webhook', url: assertTargetAllowed(input.url, deps.targetPolicy).href, secret };
+      config = { type: 'webhook', url: url.href, secret };
       break;
+    }
   }
   // The account's own address is already verified by sign-up (section M7 step 1).
   const verified = config.type === 'email' && config.address.toLowerCase() === accountEmail.toLowerCase();

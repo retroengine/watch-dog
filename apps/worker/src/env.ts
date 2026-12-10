@@ -56,6 +56,21 @@ const EnvSchema = z
     TELEGRAM_API_BASE: z.url({ protocol: /^https?$/ }).default('https://api.telegram.org'),
     // Development and tests only: send Discord and Slack messages to the mock target, e.g. http://localhost:4000/fake.
     FAKE_PROVIDERS_URL: z.preprocess((v) => (v === '' ? undefined : v), z.url({ protocol: /^https?$/ }).optional()),
+    // Prometheus metrics on an internal port (section M11 step 2); 0 turns them off.
+    WORKER_METRICS_PORT: z.coerce.number().int().min(0).max(65535).default(9465),
+    METRICS_HOST: z.string().min(1).default('127.0.0.1'),
+    // The dead man's switch (section M11 step 5): pinged every minute while the engine is healthy.
+    // No user:password@ in it: fetch refuses such URLs and puts the whole URL, secrets and all, in its error.
+    EXTERNAL_HEARTBEAT_URL: z.preprocess(
+      (v) => (v === '' ? undefined : v),
+      z
+        .url({ protocol: /^https?$/ })
+        .refine((u) => {
+          const url = new URL(u);
+          return url.username === '' && url.password === '';
+        }, 'Put the token in the path, not as user:password@')
+        .optional(),
+    ),
   })
   .superRefine((e, ctx) => {
     if (e.NODE_ENV !== 'production') return;
@@ -66,6 +81,8 @@ const EnvSchema = z
       refuse('SIGNING_SECRET', 'The development placeholder is not allowed in production');
     }
     if (e.FAKE_PROVIDERS_URL) refuse('FAKE_PROVIDERS_URL', 'Must not be set in production');
+    if (e.EXTERNAL_HEARTBEAT_URL && new URL(e.EXTERNAL_HEARTBEAT_URL).protocol !== 'https:')
+      refuse('EXTERNAL_HEARTBEAT_URL', 'Must be https:// in production');
     // Links in alerts (feedback, channel verification) are built from APP_URL and carry signed tokens.
     if (new URL(e.APP_URL).protocol !== 'https:') refuse('APP_URL', 'Must be https:// in production');
     if (new URL(e.TELEGRAM_API_BASE).protocol !== 'https:')

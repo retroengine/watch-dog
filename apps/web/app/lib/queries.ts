@@ -1,5 +1,15 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
+  AdminUserDetail,
+  AdminUserRow,
+  AuditEntryDto,
+  BlockedHostDto,
+  BlockHostInput,
+  CreateFeedbackInput,
+  FeedbackDto,
+  PlanDto,
+  SystemHealthDto,
+  TopTargetDto,
   AlertFeedbackInfoDto,
   BadgeDto,
   ContactMessageInput,
@@ -396,5 +406,118 @@ export function usePublicStatus(slug: string) {
 export function useSendContactMessage() {
   return useMutation({
     mutationFn: (input: ContactMessageInput) => api<void>('/api/v1/contact', { method: 'POST', json: input }),
+  });
+}
+
+/* ---------- feedback (M11) ---------- */
+
+export function useSendFeedback() {
+  return useMutation({
+    mutationFn: (input: CreateFeedbackInput) =>
+      api<{ id: number }>('/api/v1/feedback', { method: 'POST', json: input }),
+  });
+}
+
+/* ---------- admin (M11) ---------- */
+
+export function useAdminUsers(q: string) {
+  return useQuery({
+    queryKey: queryKeys.adminUsers(q),
+    queryFn: () => api<Page<AdminUserRow>>(`/api/v1/admin/users?q=${encodeURIComponent(q)}`).then((p) => p.items),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useAdminUser(id: string) {
+  return useQuery({
+    queryKey: queryKeys.adminUser(id),
+    queryFn: () => api<AdminUserDetail>(`/api/v1/admin/users/${encodeURIComponent(id)}`),
+  });
+}
+
+export function useAdminPlans() {
+  return useQuery({
+    queryKey: queryKeys.adminPlans,
+    queryFn: () => api<Page<PlanDto>>('/api/v1/admin/plans').then((p) => p.items),
+  });
+}
+
+/** Any admin write can change users, hosts, targets and the audit log: refresh them all. */
+function useInvalidateAdmin() {
+  const qc = useQueryClient();
+  return () => void qc.invalidateQueries({ queryKey: queryKeys.admin });
+}
+
+export type AdminUserAction =
+  { action: 'disable'; reason: string } | { action: 'enable' } | { action: 'plan'; planId: string };
+
+export function useAdminUserAction(id: string) {
+  const invalidate = useInvalidateAdmin();
+  return useMutation({
+    mutationFn: ({ action, ...body }: AdminUserAction) =>
+      api<AdminUserDetail>(`/api/v1/admin/users/${encodeURIComponent(id)}/${action}`, { method: 'POST', json: body }),
+    onSuccess: invalidate,
+  });
+}
+
+export function useBlockedHosts() {
+  return useQuery({
+    queryKey: queryKeys.adminHosts,
+    queryFn: () => api<Page<BlockedHostDto>>('/api/v1/admin/blocked-hosts').then((p) => p.items),
+  });
+}
+
+export function useTopTargets() {
+  return useQuery({
+    queryKey: queryKeys.adminTargets,
+    queryFn: () => api<Page<TopTargetDto>>('/api/v1/admin/top-targets').then((p) => p.items),
+  });
+}
+
+export function useBlockHost() {
+  const invalidate = useInvalidateAdmin();
+  return useMutation({
+    mutationFn: (input: BlockHostInput) =>
+      api<{ host: string; suspended: number }>('/api/v1/admin/blocked-hosts', { method: 'POST', json: input }),
+    onSuccess: invalidate,
+  });
+}
+
+export function useUnblockHost() {
+  const invalidate = useInvalidateAdmin();
+  return useMutation({
+    mutationFn: (host: string) =>
+      api<{ host: string; restored: number }>(`/api/v1/admin/blocked-hosts/${encodeURIComponent(host)}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: invalidate,
+  });
+}
+
+export function useSystemHealth() {
+  return useQuery({
+    queryKey: queryKeys.adminSystem,
+    queryFn: () => api<SystemHealthDto>('/api/v1/admin/system'),
+    refetchInterval: 60_000,
+  });
+}
+
+export function useAdminFeedback() {
+  return useQuery({
+    queryKey: queryKeys.adminFeedback,
+    queryFn: () => api<Page<FeedbackDto>>('/api/v1/admin/feedback').then((p) => p.items),
+  });
+}
+
+export function useAudit(actorId: string, before: number | null) {
+  return useQuery({
+    queryKey: queryKeys.adminAudit(actorId, before),
+    queryFn: () => {
+      const params = new URLSearchParams();
+      if (actorId) params.set('actorId', actorId);
+      if (before !== null) params.set('before', String(before));
+      return api<Page<AuditEntryDto>>(`/api/v1/admin/audit?${params}`);
+    },
+    placeholderData: keepPreviousData,
   });
 }

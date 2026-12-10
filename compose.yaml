@@ -28,5 +28,37 @@ services:
       timeout: 3s
       retries: 10
 
+  # Section M11: `docker compose --profile observability up -d`. Prometheus on :9090, Grafana on :3001
+  # (anonymous admin: local development only). Versions are pinned, never `latest` (section 16.11).
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    container_name: watchdog-prometheus
+    profiles: [observability]
+    command: ['--config.file=/etc/prometheus/prometheus.yml', '--storage.tsdb.retention.time=15d']
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - promdata:/prometheus
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    ports:
+      - '127.0.0.1:9090:9090'
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    container_name: watchdog-grafana
+    profiles: [observability]
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: 'true'
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: 'true'
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana-dashboard.json:/var/lib/grafana/dashboards/watchdog.json:ro
+    ports:
+      - '127.0.0.1:3001:3000'
+    depends_on:
+      - prometheus
+
 volumes:
   pgdata:
+  promdata:

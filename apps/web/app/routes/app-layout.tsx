@@ -1,7 +1,17 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
-import { BellIcon, FlagIcon, GearIcon, GlobeIcon, GridIcon, MenuIcon, WrenchIcon } from '~/components/icons';
+import {
+  BellIcon,
+  FlagIcon,
+  GearIcon,
+  GlobeIcon,
+  GridIcon,
+  LockIcon,
+  MenuIcon,
+  PulseIcon,
+  WrenchIcon,
+} from '~/components/icons';
 import { Logo } from '~/components/logo';
 import { ThemeToggle } from '~/components/theme-toggle';
 import { Button, ErrorState, Skeleton } from '~/components/ui';
@@ -46,12 +56,12 @@ export default function AppLayout() {
   }
   return (
     <MeContext.Provider value={me.data}>
-      <Shell email={me.data.email} />
+      <Shell email={me.data.email} role={me.data.role} />
     </MeContext.Provider>
   );
 }
 
-function Shell({ email }: { email: string }) {
+function Shell({ email, role }: { email: string; role: string }) {
   useLiveEvents();
   useAdoptBrowserTimeZone();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -89,7 +99,15 @@ function Shell({ email }: { email: string }) {
           className={`${menuOpen ? 'block' : 'hidden'} border-t border-border px-3 pb-4 lg:flex lg:h-[calc(100dvh-5rem)] lg:flex-col lg:border-0`}
         >
           <ul className="space-y-0.5 pt-3 lg:pt-0">
-            {NAV.map(({ to, label, Icon }) => (
+            {[
+              ...NAV,
+              {
+                to: `/feedback?from=${encodeURIComponent(location.pathname)}`,
+                label: 'Send feedback',
+                Icon: PulseIcon,
+              },
+              ...(role === 'admin' ? [{ to: '/admin', label: 'Admin', Icon: LockIcon }] : []),
+            ].map(({ to, label, Icon }) => (
               <li key={to}>
                 <NavLink
                   to={to}

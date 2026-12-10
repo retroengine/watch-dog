@@ -31,6 +31,7 @@ const dto = (overrides: Partial<MonitorDto> = {}): MonitorDto => {
     worstCaseDetectSeconds: 390,
     status: 'up',
     isPaused: false,
+    suspendedReason: null,
     degraded: false,
     lastCheckedAt: null,
     lastCheck: null,
@@ -69,7 +70,14 @@ describe('secret headers in the form', () => {
   });
 
   it('are left out of a test run when unchanged, and named so the panel can say so', () => {
-    const v = formValuesFrom(dto({ secretHeaders: [{ name: 'Authorization', value: '••••4f2a' }, { name: 'X-Key', value: '••••' }] }));
+    const v = formValuesFrom(
+      dto({
+        secretHeaders: [
+          { name: 'Authorization', value: '••••4f2a' },
+          { name: 'X-Key', value: '••••' },
+        ],
+      }),
+    );
     v.secretHeaders[1]!.value = 'typed';
     const { monitor, skippedSecrets } = toTestRun(v);
     expect(monitor.secretHeaders).toEqual([{ name: 'X-Key', value: 'typed' }]);

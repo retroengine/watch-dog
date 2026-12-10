@@ -4,23 +4,30 @@ import {
   createSmtpMailer,
   MAX_CHECKS_PER_MINUTE_PER_HOST,
   parseKeyRing,
+  serveMetrics,
 } from '@watchdog/core';
 import { createDb } from '@watchdog/db';
 import { createProbeDeps } from '@watchdog/probe';
+import { once } from 'node:events';
 import pino from 'pino';
 import { serializeError } from './logging';
 import { startCanaries } from './engine/canary';
+import { startDeadMansSwitch } from './engine/dead-mans-switch';
+import { startBlockedHosts } from './engine/blocked-hosts';
 import { HostRateLimiter } from './engine/host-rate';
+import { RedirectBudget } from './engine/redirect-budget';
 import { HostLimiter, Limiter } from './engine/limiter';
 import { runScheduler } from './engine/scheduler';
 import { createTestRunner } from './engine/test-runner';
 import { newStats } from './engine/types';
 import { loadEnv } from './env';
 import { schedule } from './jobs/cron';
+import { doctorJob } from './jobs/doctor';
 import { ensurePartitions } from './jobs/partitions';
 import { remindersJob } from './jobs/reminders';
 import { retentionJob, testRunRetentionJob } from './jobs/retention';
 import { dailyRollupJob, hourlyRollupJob } from './jobs/rollups';
+import { createWorkerMetrics } from './metrics';
 import { createNotifier } from './notifier/notifier';
 import { startTelegramLinker } from './notifier/telegram-linker';
 
@@ -28,7 +35,7 @@ const env = loadEnv(process.env);
 const logger = pino({ level: env.LOG_LEVEL, serializers: { err: serializeError } });
 const keys = parseKeyRing(env.ENCRYPTION_KEYS, env.ENCRYPTION_KEY_CURRENT);
 assertKeyRingAllowedIn(env.NODE_ENV, keys);
-const { db } = createDb(env.DATABASE_URL);
+const { db, pool } = createDb(env.DATABASE_URL);
 
 // createProbeDeps refuses relaxed policies outside development and test.
 const probe = createProbeDeps({
@@ -43,36 +50,82 @@ const probe = createProbeDeps({
 
 logger.info({ roles: env.WORKER_ROLES }, 'worker starting');
 const running: { stop: () => Promise<void> }[] = [];
+const mailer = createSmtpMailer({
+  smtpUrl: env.SMTP_URL,
+  fromAccount: env.EMAIL_FROM_ALERTS,
+  fromAlerts: env.EMAIL_FROM_ALERTS,
+});
+
+// Prometheus metrics on the internal port (section M11 step 2).
+const metrics = env.WORKER_METRICS_PORT > 0 ? createWorkerMetrics(db, { pool }) : undefined;
+if (metrics) {
+  serveMetrics(metrics.registry, env.WORKER_METRICS_PORT, env.METRICS_HOST).then(
+    (server) => {
+      logger.info(`worker metrics on ${env.METRICS_HOST}:${env.WORKER_METRICS_PORT}`);
+      running.push({ stop: () => new Promise((resolve) => server.close(() => resolve())) });
+    },
+    (err: unknown) => logger.error({ err }, 'metrics server failed to start'),
+  );
+}
 // Scheduled checks get the full per-host rate; test runs a separate, smaller one, so "Test now" can never
 // use up the budget that other users' scheduled checks depend on. The in-flight limit is shared.
+// Redirect hops to a new host spend that host's redirect bucket: separate, so redirect traffic (which no
+// admission check approved) can't use up the budget admitted checks rely on (section M11).
 const hostRate = new HostRateLimiter(MAX_CHECKS_PER_MINUTE_PER_HOST);
+const redirectRate = new RedirectBudget(MAX_CHECKS_PER_MINUTE_PER_HOST);
 const testRunHostRate = new HostRateLimiter(5);
 const hostLimiter = new HostLimiter(2);
 if (env.WORKER_ROLES.includes('engine')) {
+  const blockedHosts = startBlockedHosts(db, logger);
+  running.push({ stop: async () => blockedHosts.stop() });
   running.push(
-    createTestRunner({ db, keys, probe, logger, hostRate: testRunHostRate, hostLimiter }).start(env.DATABASE_URL),
+    createTestRunner({ db, keys, probe, logger, hostRate: testRunHostRate, hostLimiter, blockedHosts }).start(
+      env.DATABASE_URL,
+    ),
   );
   if (env.CANARY_URLS.length === 0 && env.NODE_ENV === 'production') {
     logger.warn('CANARY_URLS is empty: a network outage here would count as every monitor failing');
   }
   const health = startCanaries({ urls: env.CANARY_URLS, probe, logger });
   running.push({ stop: async () => health.stop() });
+  const limiter = new Limiter(env.ENGINE_CONCURRENCY);
+  const stats = newStats();
+  if (metrics) {
+    metrics.sources.inFlight = () => limiter.max - limiter.available;
+    metrics.sources.concurrency = () => limiter.max;
+    metrics.sources.canaryHealthy = () => health.isHealthy();
+  }
   const abort = new AbortController();
-  const engine = runScheduler(
-    {
-      db,
-      keys,
-      probe,
-      limiter: new Limiter(env.ENGINE_CONCURRENCY),
-      hostLimiter,
-      hostRate,
-      logger,
-      region: env.ENGINE_REGION,
-      stats: newStats(),
-      health,
-    },
-    abort.signal,
-  );
+  // The first claim waits for the blocked-host list, so no check follows a redirect to a blocked host.
+  const engine = (async () => {
+    await Promise.race([blockedHosts.ready, once(abort.signal, 'abort')]);
+    if (abort.signal.aborted) return;
+    await runScheduler(
+      {
+        db,
+        keys,
+        probe,
+        limiter,
+        hostLimiter,
+        hostRate,
+        redirectRate,
+        blockedHosts,
+        logger,
+        region: env.ENGINE_REGION,
+        stats,
+        metrics: metrics?.engine,
+        health,
+      },
+      abort.signal,
+    );
+  })();
+  // The dead man's switch (section M11 step 5): the outside service alerts when these pings stop.
+  if (env.EXTERNAL_HEARTBEAT_URL) {
+    const heartbeat = startDeadMansSwitch({ url: env.EXTERNAL_HEARTBEAT_URL, stats, logger });
+    running.push({ stop: async () => heartbeat.stop() });
+  } else if (env.NODE_ENV === 'production') {
+    logger.warn('EXTERNAL_HEARTBEAT_URL is empty: nobody will notice if this worker stops');
+  }
   running.push({
     stop: async () => {
       abort.abort();
@@ -101,8 +154,20 @@ if (env.WORKER_ROLES.includes('jobs')) {
       session: true,
     },
   );
+  // Every 10 minutes, without a transaction: it may email the admins (section M11 step 4).
+  const doctor = schedule(
+    '*/10 * * * *',
+    'doctor',
+    { db, logger },
+    async (conn, d) => {
+      await doctorJob(conn, { ...d, mailer, appUrl: env.APP_URL });
+    },
+    { session: true },
+  );
   running.push(
-    ...[partitions, reminders, hourly, daily, retention, testRuns].map((cron) => ({ stop: async () => cron.stop() })),
+    ...[partitions, reminders, hourly, daily, retention, testRuns, doctor].map((cron) => ({
+      stop: async () => cron.stop(),
+    })),
   );
 }
 if (env.WORKER_ROLES.includes('notifier')) {
@@ -114,13 +179,10 @@ if (env.WORKER_ROLES.includes('notifier')) {
     logger,
     appUrl: env.APP_URL,
     signingSecret: env.SIGNING_SECRET,
+    metrics: metrics?.notifier,
     senders: {
       probe,
-      mailer: createSmtpMailer({
-        smtpUrl: env.SMTP_URL,
-        fromAccount: env.EMAIL_FROM_ALERTS,
-        fromAlerts: env.EMAIL_FROM_ALERTS,
-      }),
+      mailer,
       telegram,
       fakeProvidersUrl: env.FAKE_PROVIDERS_URL,
     },

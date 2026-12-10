@@ -12,7 +12,8 @@ import { sql } from 'kysely';
 import { sealHeader, type KeyRing, type StoredSecretHeaders } from '../crypto';
 import { isUuid } from '../monitors/types';
 import { ensureProfile } from '../accounts/profiles';
-import { assertTargetAllowed, type TargetPolicy } from '../targets';
+import { assertHostNotBlocked } from '../admin/blocked-hosts';
+import { assertTargetAllowed, hostOf, type TargetPolicy } from '../targets';
 
 /** What a queued test run stores: the monitor definition with its secret values sealed per header. */
 export type StoredTestRunInput = {
@@ -34,7 +35,7 @@ export async function queueTestRun(
   userId: string,
   input: MonitorTestRunInput,
 ): Promise<{ id: string; status: 'queued' }> {
-  assertTargetAllowed(input.monitor.url, deps.targetPolicy);
+  await assertHostNotBlocked(deps.db, hostOf(assertTargetAllowed(input.monitor.url, deps.targetPolicy)));
   const id = randomUUID();
   const { secretHeaders, ...monitor } = input.monitor;
   const sealed: StoredSecretHeaders = {};
