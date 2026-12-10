@@ -2,10 +2,14 @@ import { EventEmitter } from 'node:events';
 import express, { type Request, type Response, type Router } from 'express';
 
 /** How a fake provider answers (section 14.3). `times` limits a failure mode to the next N requests. */
-export type ProviderMode = { mode: 'ok' | '500' | '429' | '404' | '403' | 'hang'; times?: number; retryAfter?: number };
+export type ProviderMode = {
+  mode: 'ok' | '500' | '429' | '404' | '410' | '403' | 'hang';
+  times?: number;
+  retryAfter?: number;
+};
 
 export type InboxEntry = {
-  provider: 'telegram' | 'discord' | 'slack' | 'webhook';
+  provider: 'telegram' | 'discord' | 'slack' | 'webhook' | 'push';
   /** The path after /fake/<provider>, e.g. "/api/webhooks/1/abc" or "sendMessage". */
   path: string;
   headers: Record<string, string | string[] | undefined>;
@@ -64,14 +68,38 @@ function takeMode(state: ProviderState, provider: string): ProviderMode | null {
 /** Fake Telegram, Discord, Slack and webhook receivers that record what they get. Never the real ones. */
 export function providerRoutes(state: ProviderState): Router {
   const router = express.Router();
-  // Raw text, so webhook signatures can be checked against the exact bytes sent.
-  router.use('/fake', express.text({ type: '*/*', limit: '1mb' }));
 
-  const record = (provider: InboxEntry['provider'], path: string, req: Request) => {
-    const raw = typeof req.body === 'string' ? req.body : '';
-    state.inbox.push({ provider, path, headers: req.headers, raw, body: parse(raw), at: new Date().toISOString() });
+  const push = (entry: InboxEntry) => {
+    state.inbox.push(entry);
     if (state.inbox.length > 10_000) state.inbox.shift();
   };
+  const record = (provider: InboxEntry['provider'], path: string, req: Request) => {
+    const raw = typeof req.body === 'string' ? req.body : '';
+    push({ provider, path, headers: req.headers, raw, body: parse(raw), at: new Date().toISOString() });
+  };
+
+  // A fake web push service (RFC 8030). The body is encrypted for the browser (Content-Encoding:
+  // aes128gcm), so it is drained, not parsed: tests check the headers (urgency, TTL, VAPID) and the size.
+  // Before the text parser below, which would refuse that content encoding.
+  router.post('/fake/push/*rest', (req, res) => {
+    let size = 0;
+    req.on('data', (chunk: Buffer) => (size += chunk.length));
+    req.on('end', () => {
+      push({
+        provider: 'push',
+        path: req.path.slice('/fake/push'.length),
+        headers: req.headers,
+        raw: '',
+        body: { size },
+        at: new Date().toISOString(),
+      });
+      if (fail('push', res)) return;
+      res.status(201).end();
+    });
+  });
+
+  // Raw text, so webhook signatures can be checked against the exact bytes sent.
+  router.use('/fake', express.text({ type: '*/*', limit: '1mb' }));
 
   /** Answers with the provider's failure, or returns false to let the caller answer normally. */
   const fail = (provider: string, res: Response, telegram = false): boolean => {
@@ -164,7 +192,7 @@ export function providerRoutes(state: ProviderState): Router {
 
   router.post('/control/provider/:name', express.json(), (req: Request, res: Response) => {
     const body = (req.body ?? {}) as Partial<ProviderMode>;
-    const modes = ['ok', '500', '429', '404', '403', 'hang'] as const;
+    const modes = ['ok', '500', '429', '404', '410', '403', 'hang'] as const;
     const mode = modes.find((m) => m === body.mode) ?? 'ok';
     const entry: ProviderMode = { mode };
     if (typeof body.times === 'number') entry.times = body.times;

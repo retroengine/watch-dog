@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { createMockApp, type MockState } from './app';
 import { createTestCertificates } from './certs';
 import { newProviderState, type InboxEntry, type ProviderMode } from './providers';
+import { newRdapState, type RdapDomainMode } from './rdap';
 
 export type MockTargetOptions = {
   host?: string;
@@ -36,6 +37,10 @@ export type MockTarget = {
   telegramUpdate: (chatId: number, text: string) => void;
   /** getUpdates calls so far, how many are waiting now, and how many were refused as a second poller. */
   telegramStats: () => { polls: number; polling: number; conflicts: number };
+  /** How the fake RDAP server answers for a domain (default: ok, expiring in a year). */
+  setRdapDomain: (domain: string, mode: RdapDomainMode) => void;
+  /** Requests the fake RDAP service received: "dns.json" or a domain, with the time (ms since epoch). */
+  rdapRequests: () => { path: string; at: number }[];
   close: () => Promise<void>;
 };
 
@@ -50,6 +55,7 @@ export async function startMockTarget(options: MockTargetOptions = {}): Promise<
     flakyCounters: new Map(),
     inFlight: { now: 0, peak: 0 },
     providers: newProviderState(),
+    rdap: newRdapState(),
   };
   const seen: string[] = [];
   const app = createMockApp(state);
@@ -115,6 +121,10 @@ export async function startMockTarget(options: MockTargetOptions = {}): Promise<
       });
       tg.pushed.emit('update');
     },
+    setRdapDomain: (domain, mode) => {
+      state.rdap.domains.set(domain.toLowerCase(), { ...mode });
+    },
+    rdapRequests: () => [...state.rdap.requests],
     telegramStats: () => ({
       polls: state.providers.telegram.polls,
       polling: state.providers.telegram.polling.size,
