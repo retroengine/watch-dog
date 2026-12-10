@@ -4,4 +4,5 @@
 interface ImportMetaEnv {
   readonly VITE_SITE_URL?: string;
   readonly VITE_STATUS_SLUG?: string;
+  readonly VITE_BOT_IPS?: string;
 }
