@@ -2,7 +2,9 @@ import {
   createMonitor,
   deleteMonitor,
   getMonitor,
+  getSiteChecks,
   listChecks,
+  listHeartbeatPings,
   listMonitors,
   pauseMonitor,
   resumeMonitor,
@@ -54,6 +56,14 @@ export function monitorsRouter(deps: AppDeps): Router {
   router.get('/monitors/:id/checks', async (req, res) => {
     const page = parse(ListChecksQuery, req.query);
     res.json(await listChecks(deps.db, currentUser(req).id, req.params.id, page));
+  });
+
+  router.get('/monitors/:id/pings', async (req, res) => {
+    res.json(await listHeartbeatPings(deps.db, currentUser(req).id, req.params.id));
+  });
+
+  router.get('/monitors/:id/site-checks', async (req, res) => {
+    res.json(await getSiteChecks(deps.db, currentUser(req).id, req.params.id));
   });
 
   return router;

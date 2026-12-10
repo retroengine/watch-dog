@@ -26,6 +26,14 @@ describe('safeLogUrl', () => {
     expect(safeLogReq(req)).toEqual({ url: '/api/v1/alerts/feedback' });
   });
 
+  it('redacts heartbeat tokens, which are the only credential a ping URL has, in any letter case', () => {
+    const token = 'k'.repeat(43);
+    expect(safeLogUrl(`/hb/${token}`)).toBe('/hb/[redacted]');
+    expect(safeLogUrl(`/hb/${token}/fail?x=1`)).toBe('/hb/[redacted]/fail');
+    expect(safeLogUrl(`/HB/${token}/start`)).toBe('/hb/[redacted]/start');
+    expect(safeLogReq({ url: `/hb/${token}`, params: { token } })).toEqual({ url: '/hb/[redacted]' });
+  });
+
   it('leaves other URLs alone', () => {
     expect(safeLogUrl('/api/v1/me?x=1')).toBe('/api/v1/me?x=1');
     expect(safeLogUrl('/api/auth/sign-in/email')).toBe('/api/auth/sign-in/email');

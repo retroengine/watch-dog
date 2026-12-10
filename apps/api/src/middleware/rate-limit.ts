@@ -40,7 +40,7 @@ export function ipRateLimit(options: { limit: number; windowMs?: number }): Requ
   });
 }
 
-function retryAfterSeconds(req: Request, windowMs: number): number {
+export function retryAfterSeconds(req: Request, windowMs: number): number {
   const resetTime = (req as Request & { rateLimit?: { resetTime?: Date } }).rateLimit?.resetTime;
   return resetTime ? Math.max(1, Math.ceil((resetTime.getTime() - Date.now()) / 1000)) : Math.ceil(windowMs / 1000);
 }
