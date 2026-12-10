@@ -57,7 +57,20 @@ export type ProbeRequest = {
   timeoutMs: number;
   followRedirects: boolean;
   maxRedirects: number;
+  /**
+   * Called before a redirect is followed to a host this probe hasn't contacted yet, after the new URL has
+   * passed the target rules (its addresses are still checked when connecting). `host` is in the form
+   * monitors store (`hostOf`: lower case, no brackets, no trailing dot). A refusal stops the probe before
+   * that request is sent, as a failure with the given reason and message. The engine uses it to charge
+   * each host's rate budget and to refuse blocked hosts (section M11, abuse protection). It can only
+   * refuse: the hop's addresses are checked as strictly whatever it answers.
+   */
+  beforeNewHost?: (host: string) => HopDecision;
 };
+
+/** Whether the probe may follow a redirect to a new host. */
+export type HopDecision =
+  { ok: true } | { ok: false; reason: 'blocked_target' | 'redirect_not_followed'; message: string };
 
 export type ProbeSuccess = {
   ok: true;

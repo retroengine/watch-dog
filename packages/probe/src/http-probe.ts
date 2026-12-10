@@ -1,5 +1,5 @@
 import dns from 'node:dns';
-import { assertPolicyAllowedIn, parseTarget, type TargetPolicy } from '@watchdog/core';
+import { assertPolicyAllowedIn, hostOf, parseTarget, type TargetPolicy } from '@watchdog/core';
 import { classify } from './classify';
 import { ProbeError } from './errors';
 import { sendOnce, type OnceResult } from './http-request';
@@ -41,6 +41,7 @@ export async function probeHttp(request: ProbeRequest, deps: ProbeDeps): Promise
   try {
     const seen = new Set<string>();
     let url = parseTarget(request.url, deps.policy);
+    const hosts = new Set([hostOf(url)]); // keyed like target_host, so `a.test.` is the same host as `a.test`
     let method: HttpMethod = request.method;
     let body = request.body;
     let headers = request.headers ?? {};
@@ -64,6 +65,12 @@ export async function probeHttp(request: ProbeRequest, deps: ProbeDeps): Promise
 
       const next = parseTarget(resolveLocation(location, url), deps.policy); // full validation on every hop
       if (seen.has(next.href)) throw new ProbeError('redirect_loop', `Redirect loop at ${next.href}`, once.marks);
+      const nextHost = hostOf(next);
+      if (!hosts.has(nextHost)) {
+        const decision = request.beforeNewHost?.(nextHost) ?? { ok: true };
+        if (!decision.ok) throw new ProbeError(decision.reason, decision.message, once.marks);
+        hosts.add(nextHost);
+      }
       if (next.origin !== url.origin) headers = headersForNewOrigin(headers);
       if (once.statusCode === 303 || ((once.statusCode === 301 || once.statusCode === 302) && method === 'POST')) {
         method = 'GET';
