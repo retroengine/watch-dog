@@ -9,6 +9,7 @@ import {
 } from '@watchdog/shared';
 import { sql } from 'kysely';
 import { recordAudit } from '../accounts/audit';
+import { assertHostNotBlocked } from '../admin/blocked-hosts';
 import {
   assertOwnedVerifiedChannels,
   channelIdsByMonitor,
@@ -20,6 +21,7 @@ import { assertTargetAllowed, hostOf } from '../targets';
 import { storedConfig, toMonitorDto } from './dto';
 import { assertInterval, assertTargetRate, planFor } from './limits';
 import { resetMonitorState } from './state';
+import { lockSuspensions, refreshSuspensions, syncPauseRows } from './suspension';
 import { isUuid, type MonitorDeps, type MonitorRow } from './types';
 
 const notFound = () => new AppError('NOT_FOUND', 'Not found');
@@ -82,7 +84,10 @@ export async function createMonitor(
   const host = hostOf(url);
 
   return deps.db.transaction().execute(async (trx) => {
+    await lockSuspensions(trx); // so an admin's block or disable can't miss this monitor
     const plan = await planFor(trx, userId, true);
+    // Disabled while this request was on its way: the session check ran before the admin's commit.
+    if (plan.disabled_at) throw new AppError('ACCOUNT_DISABLED', 'This account has been disabled');
     const { count } = await trx
       .selectFrom('monitors')
       .select((eb) => eb.fn.countAll<number>().as('count'))
@@ -92,6 +97,7 @@ export async function createMonitor(
       throw new AppError('QUOTA_EXCEEDED', `Your plan allows ${plan.max_monitors} monitors.`);
     }
     assertInterval(input.intervalSeconds, plan.min_interval_seconds);
+    await assertHostNotBlocked(trx, host);
     await assertTargetRate(trx, host, input.intervalSeconds, null);
 
     // The id is made here, not by the database, because it is part of the secrets' encryption context.
@@ -170,6 +176,7 @@ export async function updateMonitor(
   requestId: string | null,
 ): Promise<MonitorDto> {
   return deps.db.transaction().execute(async (trx) => {
+    await lockSuspensions(trx); // before the row lock, the order admin actions use
     const row = await findOwned(trx, userId, id, true);
     const before = rowToInput(row);
     const { config: configPatch, secretHeaders: secretPatch, channelIds, ...fields } = patch;
@@ -219,6 +226,7 @@ export async function updateMonitor(
     // Always re-check, even an unchanged URL: the policy may have changed since it was saved.
     const url = assertTargetAllowed(merged.url, deps.targetPolicy);
     const host = hostOf(url);
+    if (host !== row.target_host) await assertHostNotBlocked(trx, host);
     if (merged.intervalSeconds !== before.intervalSeconds) {
       assertInterval(merged.intervalSeconds, (await planFor(trx, userId, false)).min_interval_seconds);
     }
@@ -255,6 +263,10 @@ export async function updateMonitor(
       await replaceMonitorChannels(trx, row.id, channelIds);
     }
 
+    // Moved off a blocked host: the suspension no longer applies.
+    if (row.suspended_reason === 'target_blocked' && host !== row.target_host) {
+      await refreshSuspensions(trx, [userId]);
+    }
     if (
       checkDefinition({ ...merged, url: url.href }, stored) !==
       checkDefinition({ ...before, url: row.url ?? '' }, storedBefore)
@@ -284,10 +296,7 @@ export async function pauseMonitor(db: Db, userId: string, id: string): Promise<
       .set({ is_paused: true, claim_id: null, updated_at: sql`now()` })
       .where('id', '=', row.id)
       .execute();
-    await trx
-      .insertInto('monitor_pauses')
-      .values({ monitor_id: row.id, paused_at: sql`now()` })
-      .execute();
+    await syncPauseRows(trx, [row.id]); // a suspended monitor already has an open pause
     return dtoOf(trx, await findOwned(trx, userId, row.id));
   });
 }
@@ -303,12 +312,7 @@ export async function resumeMonitor(db: Db, userId: string, id: string): Promise
       .set({ is_paused: false, updated_at: sql`now()` })
       .where('id', '=', row.id)
       .execute();
-    await trx
-      .updateTable('monitor_pauses')
-      .set({ resumed_at: sql`now()` })
-      .where('monitor_id', '=', row.id)
-      .where('resumed_at', 'is', null)
-      .execute();
+    await syncPauseRows(trx, [row.id]); // stays open while an admin suspension lasts
     await resetMonitorState(trx, row.id);
     return dtoOf(trx, await findOwned(trx, userId, row.id));
   });
@@ -317,6 +321,7 @@ export async function resumeMonitor(db: Db, userId: string, id: string): Promise
 export async function deleteMonitor(db: Db, userId: string, id: string, requestId: string | null): Promise<void> {
   if (!isUuid(id)) throw notFound();
   await db.transaction().execute(async (trx) => {
+    await lockSuspensions(trx); // before the row lock, the order admin actions use
     const deleted = await trx
       .deleteFrom('monitors')
       .where('id', '=', id)
@@ -324,6 +329,14 @@ export async function deleteMonitor(db: Db, userId: string, id: string, requestI
       .returning(['id', 'target_host'])
       .executeTakeFirst();
     if (!deleted) throw notFound();
+    // A freed slot brings back the oldest monitor a plan change suspended.
+    const overQuota = await trx
+      .selectFrom('monitors')
+      .select('id')
+      .where('user_id', '=', userId)
+      .where('suspended_reason', '=', 'over_quota')
+      .executeTakeFirst();
+    if (overQuota) await refreshSuspensions(trx, [userId]);
     await recordAudit(trx, {
       actorId: userId,
       action: 'monitor.delete',

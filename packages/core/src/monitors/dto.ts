@@ -1,4 +1,12 @@
-import { Certificate, HttpConfig, LastCheck, worstCaseDetectSeconds, type MonitorDto, type MonitorStatus } from '@watchdog/shared';
+import {
+  Certificate,
+  HttpConfig,
+  LastCheck,
+  worstCaseDetectSeconds,
+  type MonitorDto,
+  type MonitorStatus,
+  type SuspendedReason,
+} from '@watchdog/shared';
 import { maskHeaders, parseStoredSecrets } from '../crypto';
 import type { z } from 'zod';
 import type { MonitorRow } from './types';
@@ -28,6 +36,7 @@ export function toMonitorDto(row: MonitorRow, channelIds: string[] = []): Monito
     }),
     status: row.status as MonitorStatus,
     isPaused: row.is_paused,
+    suspendedReason: row.suspended_reason as SuspendedReason | null,
     degraded: row.degraded,
     lastCheckedAt: row.last_checked_at?.toISOString() ?? null,
     lastCheck: parsedOrNull(LastCheck, row.last_check_summary),

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { FAILURE_REASONS, type FailureReason } from '../failure-reasons';
+import type { SuspendedReason } from './admin';
 
 export const HTTP_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
 export const JSON_OPS = [
@@ -210,6 +211,8 @@ export type MonitorDto = {
   worstCaseDetectSeconds: number;
   status: MonitorStatus;
   isPaused: boolean;
+  /** Set when an admin action stopped the checks (M11); null while it runs normally. */
+  suspendedReason: SuspendedReason | null;
   degraded: boolean;
   lastCheckedAt: string | null;
   lastCheck: LastCheck | null;

@@ -36,7 +36,7 @@ export async function planFor(trx: Db, userId: string, lock: boolean) {
   let query = trx
     .selectFrom('profiles')
     .innerJoin('plans', 'plans.id', 'profiles.plan_id')
-    .select(['plans.max_monitors', 'plans.min_interval_seconds'])
+    .select(['plans.max_monitors', 'plans.min_interval_seconds', 'profiles.disabled_at'])
     .where('profiles.user_id', '=', userId);
   if (lock) query = query.forUpdate('profiles');
   return query.executeTakeFirstOrThrow(() => new AppError('NOT_FOUND', 'Not found'));
