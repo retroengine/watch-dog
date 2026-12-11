@@ -24,6 +24,7 @@ import { channelsRouter } from './routes/channels';
 import { eventsRouter } from './routes/events';
 import { feedbackRouter } from './routes/feedback';
 import { healthRouter } from './routes/health';
+import { heartbeatRouter } from './routes/heartbeats';
 import { incidentsRouter } from './routes/incidents';
 import { linksRouter } from './routes/links';
 import { maintenanceRouter } from './routes/maintenance';
@@ -56,6 +57,10 @@ export type AppDeps = {
   publicStatusTtlMs?: number;
   /** Request metrics (section M11 step 2); main.ts serves them on the internal metrics port. */
   metrics?: ApiMetrics;
+  /** Heartbeat pings per minute, per token and per IP (default 60). */
+  heartbeatPingsPerMinute?: number;
+  /** Tests only: a fake push service's origin, accepted besides the real push services. */
+  pushTestOrigin?: string;
 };
 
 /** Builds the app from its dependencies. Never reads process.env or opens connections (main.ts does). */
@@ -70,6 +75,9 @@ export function createApp(deps: AppDeps): Express {
       genReqId: requestId,
       // Health probes every few seconds would drown the logs.
       autoLogging: { ignore: (req) => req.url === '/api/health' || req.url === '/api/ready' },
+      // So would successful heartbeat pings (like successful checks, section 13.6); failed ones are logged.
+      customLogLevel: (req, res) =>
+        res.statusCode < 400 && req.url?.toLowerCase().startsWith('/hb/') ? 'silent' : 'info',
       serializers: {
         req: safeLogReq,
       },
@@ -81,6 +89,9 @@ export function createApp(deps: AppDeps): Express {
   // Better Auth reads the raw body itself, so it must come before express.json() (section 16.7).
   // Express 5 wildcards need a name.
   app.all('/api/auth/*splat', authBodyLimit(16 * 1024), forwardClientIp, toNodeHandler(deps.auth));
+
+  // Heartbeat pings keep their raw body (any content type) as text, so they come before the JSON parser.
+  app.use('/hb', heartbeatRouter(deps));
 
   app.use(express.json({ limit: '100kb' }));
 

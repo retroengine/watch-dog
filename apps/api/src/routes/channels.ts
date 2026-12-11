@@ -1,12 +1,21 @@
 import {
   createChannel,
+  createPushChannel,
   createTelegramLink,
   deleteChannel,
   listChannels,
   setMonitorChannels,
   updateChannel,
 } from '@watchdog/core';
-import { AppError, CreateChannel, SetMonitorChannels, TelegramLinkRequest, UpdateChannel } from '@watchdog/shared';
+import {
+  AppError,
+  CreateChannel,
+  type PushConfigDto,
+  PushSubscriptionRequest,
+  SetMonitorChannels,
+  TelegramLinkRequest,
+  UpdateChannel,
+} from '@watchdog/shared';
 import { Router } from 'express';
 import type { AppDeps } from '../app';
 import { userRateLimit } from '../middleware/rate-limit';
@@ -34,6 +43,20 @@ export function channelsRouter(deps: AppDeps): Router {
     const botUsername = deps.env.TELEGRAM_BOT_USERNAME;
     if (!botUsername) throw new AppError('SERVICE_UNAVAILABLE', 'Telegram alerts are not set up on this server.');
     res.status(201).json(await createTelegramLink(deps.db, currentUser(req).id, { label: input.label, botUsername }));
+  });
+
+  // Web push (section M13 F): the browser subscribes with the public VAPID key, then registers here.
+  router.get('/push/config', (_req, res) => {
+    res.json({ publicKey: deps.env.VAPID_PUBLIC_KEY ?? null } satisfies PushConfigDto);
+  });
+
+  router.post('/push-subscriptions', userRateLimit({ perMinute: 20 }), async (req, res) => {
+    if (!deps.env.VAPID_PUBLIC_KEY) {
+      throw new AppError('SERVICE_UNAVAILABLE', 'Browser notifications are not set up on this server.');
+    }
+    const input = parse(PushSubscriptionRequest, req.body);
+    const push = { db: deps.db, keys: deps.keys, ...(deps.pushTestOrigin ? { testOrigin: deps.pushTestOrigin } : {}) };
+    res.status(201).json(await createPushChannel(push, currentUser(req).id, input, String(req.id)));
   });
 
   router.patch('/channels/:id', async (req, res) => {

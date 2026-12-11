@@ -18,6 +18,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
+        {/* Installable as a web app: on iPhones, web push only works from the Home Screen (section M13 F). */}
+        <link rel="manifest" href="/manifest.json" />
         {/* Sets data-theme before first paint, so dark-mode users never see a white flash. */}
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
         <Meta />
@@ -33,8 +35,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 }
 
 /** Client errors (4xx) are answers, not glitches: retrying them only delays the message. */
-const retry = (count: number, error: unknown) =>
-  !(error instanceof ApiError && error.status < 500) && count < 2;
+const retry = (count: number, error: unknown) => !(error instanceof ApiError && error.status < 500) && count < 2;
 
 function makeQueryClient() {
   const client: QueryClient = new QueryClient({
@@ -49,7 +50,8 @@ function makeQueryClient() {
     }),
     mutationCache: new MutationCache({
       onError: (error) => {
-        if (error instanceof ApiError && error.status === 401) void client.invalidateQueries({ queryKey: queryKeys.me });
+        if (error instanceof ApiError && error.status === 401)
+          void client.invalidateQueries({ queryKey: queryKeys.me });
       },
     }),
   });

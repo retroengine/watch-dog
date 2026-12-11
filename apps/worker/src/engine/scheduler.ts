@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { applyResult, deferClaim } from './apply-result';
 import { claimDueMonitors } from './claim';
-import { runHttpCheck } from './run-check';
+import { heartbeatMissed, runHttpCheck, runTcpCheck } from './run-check';
 import type { ClaimedMonitor, EngineDeps } from './types';
 
 const MAX_CLAIM = 50;
@@ -17,12 +17,21 @@ export async function checkAndRecord(deps: EngineDeps, monitor: ClaimedMonitor):
     deps.stats.lag.push({ at: now, ms: lagMs });
     if (deps.stats.lag.length > 1000) deps.stats.lag.shift();
     deps.metrics?.observeLag(lagMs);
+    // A heartbeat makes no request: its claim alone means the ping is overdue.
+    if (monitor.type === 'heartbeat') {
+      const missed = heartbeatMissed();
+      if (await applyResult(deps, monitor, missed)) {
+        deps.stats.checks++;
+        deps.metrics?.checkRecorded(missed);
+      }
+      return;
+    }
     const take = deps.hostRate.tryTake(monitor.target_host ?? '');
     if (!take.ok) {
       await deferClaim(deps, monitor, take.retryAfterMs);
       return;
     }
-    const outcome = await runHttpCheck(deps, monitor);
+    const outcome = monitor.type === 'tcp' ? await runTcpCheck(deps, monitor) : await runHttpCheck(deps, monitor);
     if ('hostBusy' in outcome) {
       // Two requests already in flight to this host: try again in a few seconds, without a request.
       await deferClaim(deps, monitor, 5000 + (deps.random ?? Math.random)() * 5000);

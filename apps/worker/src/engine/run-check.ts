@@ -1,6 +1,7 @@
 import {
   buildSnapshot,
   evaluateHttp,
+  tcpPortOf,
   openHeaders,
   parseStoredSecrets,
   redactSecrets,
@@ -8,10 +9,22 @@ import {
   type IncidentSnapshot,
   type Verdict,
 } from '@watchdog/core';
-import { probeHttp, type ProbeRequest, type ProbeResult } from '@watchdog/probe';
-import type { HttpConfig } from '@watchdog/shared';
+import { probeHttp, probeTcp, type ProbeRequest, type ProbeResult } from '@watchdog/probe';
+import { FAILURE_REASON_TEXT, type HttpConfig } from '@watchdog/shared';
 import { blockedHopMessage, busyHopMessage } from './blocked-hosts';
-import type { CheckOutcome, ClaimedMonitor, EngineDeps } from './types';
+import { NO_FACTS, type CheckFacts, type CheckOutcome, type ClaimedMonitor, type EngineDeps } from './types';
+
+/** An HTTP probe result as the facts a check row records. */
+export function factsOf(result: ProbeResult): CheckFacts {
+  return {
+    statusCode: result.ok ? result.statusCode : null,
+    timings: result.timings,
+    wireBytes: result.ok ? result.body.wireBytes : null,
+    redirectCount: result.redirects.length,
+    remoteAddress: result.ok ? result.remoteAddress : null,
+    tls: result.ok ? result.tls : null,
+  };
+}
 
 /** Whether this monitor learned that its server refuses HEAD (stored beside the user's config). */
 export function usesHeadFallback(m: Pick<ClaimedMonitor, 'config'>): boolean {
@@ -117,7 +130,13 @@ export async function runHttpCheck(
       redirects: [],
     };
     const verdict = safeVerdict(result, config, null, []);
-    return { startedAt, result, verdict, learnedHeadFallback: false, snapshot: snapshotOf(result, verdict, []) };
+    return {
+      startedAt,
+      facts: factsOf(result),
+      verdict,
+      learnedHeadFallback: false,
+      snapshot: snapshotOf(result, verdict, []),
+    };
   }
 
   const method = config.method === 'HEAD' && usesHeadFallback(m) ? 'GET' : config.method;
@@ -165,5 +184,48 @@ export async function runHttpCheck(
   }
   const values = Object.values(secrets);
   const verdict = safeVerdict(result, config, m.slow_threshold_ms, values);
-  return { startedAt, result, verdict, learnedHeadFallback, snapshot: snapshotOf(result, verdict, values) };
+  return {
+    startedAt,
+    facts: factsOf(result),
+    verdict,
+    learnedHeadFallback,
+    snapshot: snapshotOf(result, verdict, values),
+  };
+}
+
+/**
+ * Runs one TCP port check (section M13 B): can a connection be opened, and how long did it take? It takes
+ * a host slot like an HTTP check, so two checks never hit one host at once. Slow is judged on connect time.
+ */
+export async function runTcpCheck(deps: EngineDeps, m: ClaimedMonitor): Promise<CheckOutcome | { hostBusy: true }> {
+  const startedAt = new Date();
+  const port = tcpPortOf(m);
+  const probed = deps.hostLimiter.tryRun(m.target_host ?? '', () =>
+    probeTcp(m.target_host ?? '', port, m.timeout_ms, deps.probe),
+  );
+  if (!probed) return { hostBusy: true };
+  const r = await probed;
+  const facts: CheckFacts = { ...NO_FACTS, timings: r.timings, remoteAddress: r.ok ? r.remoteAddress : null };
+  const verdict: Verdict = r.ok
+    ? {
+        ok: true,
+        slow: m.slow_threshold_ms !== null && r.timings.totalMs > m.slow_threshold_ms,
+        assertions: [{ name: 'connect', ok: true, message: `Port ${port} accepted a connection` }],
+      }
+    : { ok: false, reason: r.reason, message: r.message, assertions: [] };
+  return { startedAt, facts, verdict, learnedHeadFallback: false, snapshot: null };
+}
+
+/**
+ * A heartbeat monitor the engine claimed: its deadline passed without a ping (section M13 A step 3). No
+ * network call; a ping that arrives meanwhile clears the claim, and this verdict is then discarded as stale.
+ */
+export function heartbeatMissed(): CheckOutcome {
+  return {
+    startedAt: new Date(),
+    facts: NO_FACTS,
+    verdict: { ok: false, reason: 'heartbeat_missed', message: FAILURE_REASON_TEXT.heartbeat_missed, assertions: [] },
+    learnedHeadFallback: false,
+    snapshot: null,
+  };
 }

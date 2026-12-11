@@ -10,6 +10,7 @@ import {
 } from '@watchdog/shared';
 import { sql } from 'kysely';
 import { sealHeader, type KeyRing, type StoredSecretHeaders } from '../crypto';
+import { assertHttpRules } from '../monitors/service';
 import { isUuid } from '../monitors/types';
 import { ensureProfile } from '../accounts/profiles';
 import { assertHostNotBlocked } from '../admin/blocked-hosts';
@@ -36,6 +37,7 @@ export async function queueTestRun(
   input: MonitorTestRunInput,
 ): Promise<{ id: string; status: 'queued' }> {
   await assertHostNotBlocked(deps.db, hostOf(assertTargetAllowed(input.monitor.url, deps.targetPolicy)));
+  assertHttpRules(input.monitor.config);
   const id = randomUUID();
   const { secretHeaders, ...monitor } = input.monitor;
   const sealed: StoredSecretHeaders = {};

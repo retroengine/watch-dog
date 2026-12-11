@@ -6,7 +6,16 @@ import { retryAfterMs } from '../retry';
  * What every channel adapter returns (section M7 step 4). Adapters only translate a message into one
  * provider's format and its answer into a SendResult; retries and channel health live in one place.
  */
-export type SendResult = { ok: true } | { ok: false; permanent: boolean; retryAfterMs?: number; error: string };
+export type SendResult =
+  | { ok: true }
+  | {
+      ok: false;
+      permanent: boolean;
+      retryAfterMs?: number;
+      error: string;
+      /** The destination is gone for good (a push subscription answered 404 or 410): disable the channel. */
+      disableChannel?: boolean;
+    };
 
 /**
  * 2xx is success. 429, 408 and 5xx are worth retrying; every other 4xx means "stop" (401, 403, 404: a bad
@@ -28,6 +37,12 @@ export type SenderDeps = {
   fakeProvidersUrl?: string;
   /** How long a provider gets to answer; 10 seconds unless a test needs it shorter. */
   timeoutMs?: number;
+  /** Web push (section M13 F); null when no VAPID keys are configured. */
+  push?: {
+    vapid: { subject: string; publicKey: string; privateKey: string };
+    /** Integration tests only: the mock push service's origin. Nothing in the environment sets it. */
+    testOrigin?: string;
+  } | null;
 };
 
 /** The structured event a webhook receives (section 11.7); other channels get the rendered message. */

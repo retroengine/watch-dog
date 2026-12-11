@@ -62,6 +62,8 @@ export function buildApp(
     publicStatusTtlMs?: number;
     metrics?: ApiMetrics;
     env?: Record<string, string>;
+    heartbeatPingsPerMinute?: number;
+    pushTestOrigin?: string;
   } = {},
 ): BuiltApp {
   const env = testEnv(databaseUrl, {
@@ -88,6 +90,8 @@ export function buildApp(
     rateLimitPerMinute: options.rateLimitPerMinute,
     linkRateLimitPerMinute: options.linkRateLimitPerMinute,
     metrics: options.metrics,
+    heartbeatPingsPerMinute: options.heartbeatPingsPerMinute,
+    pushTestOrigin: options.pushTestOrigin,
   });
   return {
     app,
@@ -105,9 +109,9 @@ export function buildApp(
 
 export type TestApp = BuiltApp & { testDb: TestDatabase; close: () => Promise<void> };
 
-export async function createTestApp(): Promise<TestApp> {
+export async function createTestApp(options: Parameters<typeof buildApp>[2] = {}): Promise<TestApp> {
   const testDb = await createTestDatabase(inject('templateDatabaseUrl'));
-  const built = buildApp(testDb.url);
+  const built = buildApp(testDb.url, silentLogger, options);
   return {
     ...built,
     testDb,

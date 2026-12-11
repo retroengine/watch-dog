@@ -2,7 +2,7 @@ import type { RequestHandler } from 'express';
 import { collectDefaultMetrics, Gauge, Histogram, Registry } from 'prom-client';
 
 /** Where app.ts mounts routers, longest first. A route label is one of these plus a route template. */
-const MOUNTS = ['/api/v1', '/badge', '/api', ''];
+const MOUNTS = ['/api/v1', '/badge', '/hb', '/api', ''];
 const METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
 
 /** Longer paths get `unmatched` without being looked at: no route of ours is this deep. */

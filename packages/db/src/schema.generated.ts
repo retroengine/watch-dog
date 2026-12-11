@@ -157,6 +157,15 @@ export interface ContactMessages {
   name: string;
 }
 
+export interface DomainStatus {
+  checked_at: Timestamp;
+  domain: string;
+  expires_at: Timestamp | null;
+  rdap_server: string | null;
+  registrar: string | null;
+  status: string;
+}
+
 export interface Feedback {
   created_at: Generated<Timestamp>;
   id: Generated<Int8>;
@@ -164,6 +173,16 @@ export interface Feedback {
   message: string;
   page: string | null;
   user_id: string | null;
+}
+
+export interface HeartbeatPings {
+  body: string | null;
+  duration_ms: number | null;
+  id: Generated<Int8>;
+  kind: string;
+  monitor_id: string;
+  received_at: Generated<Timestamp>;
+  source_ip: string | null;
 }
 
 export interface Incidents {
@@ -221,21 +240,30 @@ export interface Monitors {
   consecutive_slow: Generated<number>;
   consecutive_successes: Generated<number>;
   created_at: Generated<Timestamp>;
+  cron_expression: string | null;
+  cron_timezone: string | null;
   current_incident_id: string | null;
   degraded: Generated<boolean>;
+  domain_alerted_days: number | null;
   failure_threshold: Generated<number>;
   first_failure_at: Timestamp | null;
   first_success_at: Timestamp | null;
+  heartbeat_grace_seconds: number | null;
+  heartbeat_period_seconds: number | null;
+  heartbeat_token: string | null;
   id: Generated<string>;
   interval_seconds: number;
   is_paused: Generated<boolean>;
   last_check_summary: Json | null;
   last_checked_at: Timestamp | null;
+  last_ping_at: Timestamp | null;
+  last_start_at: Timestamp | null;
   last_status_change_at: Timestamp | null;
   name: string;
   next_check_at: Generated<Timestamp>;
   public_id: string | null;
   recovery_threshold: Generated<number>;
+  registrable_domain: string | null;
   reminder_minutes: number | null;
   retry_delay_seconds: Generated<number>;
   secrets_encrypted: string | null;
@@ -282,6 +310,14 @@ export interface RateLimit {
   id: string;
   key: string;
   lastRequest: Int8;
+}
+
+export interface SecurityScans {
+  findings: Json;
+  grade: string;
+  monitor_id: string;
+  scanned_at: Timestamp;
+  score: number;
 }
 
 export interface Session {
@@ -363,7 +399,9 @@ export interface DB {
   check_rollups_hourly: CheckRollupsHourly;
   checks: Checks;
   contact_messages: ContactMessages;
+  domain_status: DomainStatus;
   feedback: Feedback;
+  heartbeat_pings: HeartbeatPings;
   incidents: Incidents;
   job_state: JobState;
   maintenance_windows: MaintenanceWindows;
@@ -373,6 +411,7 @@ export interface DB {
   plans: Plans;
   profiles: Profiles;
   rateLimit: RateLimit;
+  security_scans: SecurityScans;
   session: Session;
   status_page_monitors: StatusPageMonitors;
   status_pages: StatusPages;

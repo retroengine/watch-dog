@@ -8,16 +8,15 @@ import {
   type SuspendedReason,
 } from '@watchdog/shared';
 import { maskHeaders, parseStoredSecrets } from '../crypto';
+import { scheduleOf } from '../heartbeats/schedule';
 import type { z } from 'zod';
 import type { MonitorRow } from './types';
 
 /** The only function that decides what of a monitor leaves the server. Secret values never do. */
 export function toMonitorDto(row: MonitorRow, channelIds: string[] = []): MonitorDto {
-  return {
+  const base = {
     id: row.id,
     name: row.name,
-    type: 'http',
-    url: row.url ?? '',
     intervalSeconds: row.interval_seconds,
     timeoutMs: row.timeout_ms,
     failureThreshold: row.failure_threshold,
@@ -27,28 +26,69 @@ export function toMonitorDto(row: MonitorRow, channelIds: string[] = []): Monito
     slowThresholdMs: row.slow_threshold_ms,
     slowAlerts: row.slow_alerts,
     apdexTMs: row.apdex_t_ms,
-    sslWarnDays: row.ssl_warn_days,
-    worstCaseDetectSeconds: worstCaseDetectSeconds({
-      intervalSeconds: row.interval_seconds,
-      failureThreshold: row.failure_threshold,
-      retryDelaySeconds: row.retry_delay_seconds,
-      timeoutMs: row.timeout_ms,
-    }),
+    worstCaseDetectSeconds:
+      row.type === 'heartbeat'
+        ? row.interval_seconds + (row.heartbeat_grace_seconds ?? 0)
+        : worstCaseDetectSeconds({
+            intervalSeconds: row.interval_seconds,
+            failureThreshold: row.failure_threshold,
+            retryDelaySeconds: row.retry_delay_seconds,
+            timeoutMs: row.timeout_ms,
+          }),
     status: row.status as MonitorStatus,
     isPaused: row.is_paused,
     suspendedReason: row.suspended_reason as SuspendedReason | null,
     degraded: row.degraded,
     lastCheckedAt: row.last_checked_at?.toISOString() ?? null,
     lastCheck: parsedOrNull(LastCheck, row.last_check_summary),
-    certificate: parsedOrNull(Certificate, row.ssl_info),
     nextCheckAt: row.next_check_at.toISOString(),
-    config: storedConfig(row.config),
-    secretHeaders: maskHeaders(parseStoredSecrets(row.secrets_encrypted)),
     channelIds,
     publicId: row.public_id,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };
+  if (row.type === 'tcp') return { ...base, type: 'tcp', host: row.target_host ?? '', port: tcpPortOf(row) };
+  if (row.type === 'heartbeat') {
+    return {
+      ...base,
+      type: 'heartbeat',
+      heartbeat: {
+        token: row.heartbeat_token ?? '',
+        schedule: scheduleOf(row),
+        graceSeconds: row.heartbeat_grace_seconds ?? 0,
+        lastPingAt: row.last_ping_at?.toISOString() ?? null,
+        lastStartAt: row.last_start_at?.toISOString() ?? null,
+      },
+    };
+  }
+  return {
+    ...base,
+    type: 'http',
+    url: row.url ?? '',
+    sslWarnDays: row.ssl_warn_days,
+    certificate: parsedOrNull(Certificate, row.ssl_info),
+    config: storedConfig(row.config),
+    secretHeaders: maskHeaders(parseStoredSecrets(row.secrets_encrypted)),
+  };
+}
+
+/** A TCP monitor's port, kept in its config (section M13 B). */
+export function tcpPortOf(row: Pick<MonitorRow, 'config'>): number {
+  const port = (row.config as { port?: unknown } | null)?.port;
+  return typeof port === 'number' ? port : 0;
+}
+
+/**
+ * The target as alerts and webhooks state it: the URL, `tcp://host:port`, or null for a heartbeat (it has
+ * no address; the job calls Watchdog).
+ */
+export function monitorTargetLabel(row: Pick<MonitorRow, 'type' | 'url' | 'target_host' | 'config'>): string | null {
+  if (row.type === 'http') return row.url;
+  if (row.type === 'tcp') {
+    const host = row.target_host ?? '';
+    return `tcp://${host.includes(':') ? `[${host}]` : host}:${tcpPortOf(row)}`;
+  }
+  return null;
 }
 
 /** The validated HTTP config from the stored JSON, without bookkeeping fields such as secretHeaderNames. */

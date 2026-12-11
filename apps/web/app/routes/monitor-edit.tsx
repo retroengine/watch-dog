@@ -2,8 +2,16 @@ import { Link, useNavigate, useParams } from 'react-router';
 import type { Route } from './+types/monitor-edit';
 import { ArrowLeftIcon } from '~/components/icons';
 import { MonitorForm } from '~/components/monitor-form';
+import { HeartbeatMonitorForm, TcpMonitorForm } from '~/components/monitor-type-forms';
 import { ErrorState, Loading, PageHeader } from '~/components/ui';
-import { formValuesFrom, toUpdateInput } from '~/lib/monitor-form';
+import {
+  formValuesFrom,
+  heartbeatValuesFrom,
+  tcpValuesFrom,
+  toUpdateHeartbeat,
+  toUpdateInput,
+  toUpdateTcp,
+} from '~/lib/monitor-form';
 import { useMonitor, useUpdateMonitor } from '~/lib/queries';
 
 export function meta(): Route.MetaDescriptors {
@@ -26,19 +34,43 @@ export default function EditMonitor() {
         <ArrowLeftIcon size={14} /> {m.name}
       </Link>
       <PageHeader title="Edit monitor">
-        <p className="text-sm text-muted">Changing the address resets its status and checks it right away.</p>
+        <p className="text-sm text-muted">Changing what is checked resets its status and checks it right away.</p>
       </PageHeader>
-      <MonitorForm
-        // A new key per saved version, so the form starts from what the server now has.
-        key={m.updatedAt}
-        defaultValues={formValuesFrom(m)}
-        storedSecrets={m.secretHeaders}
-        submitLabel="Save changes"
-        onSubmit={async (values) => {
-          await update.mutateAsync(toUpdateInput(values));
-          void navigate(`/monitors/${id}`);
-        }}
-      />
+      {/* A new key per saved version, so the form starts from what the server now has. */}
+      {m.type === 'http' && (
+        <MonitorForm
+          key={m.updatedAt}
+          defaultValues={formValuesFrom(m)}
+          storedSecrets={m.secretHeaders}
+          submitLabel="Save changes"
+          onSubmit={async (values) => {
+            await update.mutateAsync(toUpdateInput(values));
+            void navigate(`/monitors/${id}`);
+          }}
+        />
+      )}
+      {m.type === 'tcp' && (
+        <TcpMonitorForm
+          key={m.updatedAt}
+          defaultValues={tcpValuesFrom(m)}
+          submitLabel="Save changes"
+          onSubmit={async (values) => {
+            await update.mutateAsync(toUpdateTcp(values));
+            void navigate(`/monitors/${id}`);
+          }}
+        />
+      )}
+      {m.type === 'heartbeat' && (
+        <HeartbeatMonitorForm
+          key={m.updatedAt}
+          defaultValues={heartbeatValuesFrom(m)}
+          submitLabel="Save changes"
+          onSubmit={async (values) => {
+            await update.mutateAsync(toUpdateHeartbeat(values));
+            void navigate(`/monitors/${id}`);
+          }}
+        />
+      )}
     </>
   );
 }

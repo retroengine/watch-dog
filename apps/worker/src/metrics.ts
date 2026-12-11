@@ -154,7 +154,7 @@ export function createWorkerMetrics(db: Db, sources: MetricsSources = {}) {
         result: outcome.verdict.ok ? 'ok' : 'fail',
         reason: REASONS.has(reason) || reason === 'none' ? reason : 'unknown',
       });
-      const totalMs = outcome.result.timings.totalMs;
+      const totalMs = outcome.facts.timings.totalMs;
       if (typeof totalMs === 'number') checkDuration.observe(totalMs / 1000);
     },
     staleResult: () => staleResults.inc(),

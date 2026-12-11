@@ -1,6 +1,6 @@
 import type { IncidentSnapshot, KeyRing, MaintenanceCheck, MonitorRow, Verdict } from '@watchdog/core';
 import type { Db } from '@watchdog/db';
-import type { ProbeDeps, ProbeResult } from '@watchdog/probe';
+import type { ProbeDeps, Timings, TlsInfo } from '@watchdog/probe';
 import type { Logger } from 'pino';
 import type { HostRateLimiter } from './host-rate';
 import type { HostLimiter, Limiter } from './limiter';
@@ -11,9 +11,32 @@ export type ClaimedMonitor = MonitorRow & { due_at: Date };
 /** Whether an admin blocked a host or a parent domain. Synchronous, so the probe's redirect hook can ask. */
 export type BlockedHostList = { isBlocked: (host: string) => boolean };
 
+/**
+ * What a check observed, whatever its type, in the shape check rows, summaries and alerts record. An HTTP
+ * check fills all of it; a TCP check has timings and an address; a missed heartbeat has nothing.
+ */
+export type CheckFacts = {
+  statusCode: number | null;
+  timings: Partial<Timings>;
+  /** Bytes received on the wire. */
+  wireBytes: number | null;
+  redirectCount: number;
+  remoteAddress: string | null;
+  tls: TlsInfo | null;
+};
+
+export const NO_FACTS: CheckFacts = {
+  statusCode: null,
+  timings: {},
+  wireBytes: null,
+  redirectCount: 0,
+  remoteAddress: null,
+  tls: null,
+};
+
 export type CheckOutcome = {
   startedAt: Date;
-  result: ProbeResult;
+  facts: CheckFacts;
   verdict: Verdict;
   learnedHeadFallback: boolean;
   /** For failures: the response details an incident keeps, already redacted. Null for successes. */

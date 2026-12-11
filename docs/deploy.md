@@ -81,10 +81,12 @@ In `/srv/watchdog`, as `deploy`, create two files, both `chmod 600`. They exist 
 | `CANARY_URLS`                                                          | two or three reliable sites on different networks. Empty turns off the health gate (section M6 step 7) |
 | `EXTERNAL_HEARTBEAT_URL`                                               | your dead man's switch ping URL (section 4 below)                                                      |
 | `PROBE_USER_AGENT`                                                     | `WatchdogBot/1.0 (+https://<your domain>/bot)`                                                         |
-| `BLOCKED_TARGET_HOSTS`                                                 | optional; the server's own IP is harmless, because checks only reach ports 80, 443, 8080 and 8443      |
+| `BLOCKED_TARGET_HOSTS`                                                 | the server's own public IP: TCP checks (M13) may use any port, so it shouldn't be able to probe itself |
 | `METRICS_HOST`                                                         | leave `127.0.0.1` unless you add Prometheus on the server                                              |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`               | browser push: `npx web-push generate-vapid-keys` once, and `mailto:<your address>`. Empty: push is off |
+| `RDAP_BOOTSTRAP_URL`                                                   | leave the default (IANA's list of RDAP servers)                                                        |
 
-Put `ENCRYPTION_KEYS` and `BETTER_AUTH_SECRET` in your password manager as well. If they're lost, stored secret headers and channel configs can't be read, even from a backup.
+Put `ENCRYPTION_KEYS`, `BETTER_AUTH_SECRET` and `VAPID_PRIVATE_KEY` in your password manager as well. A new VAPID pair invalidates every browser's push subscription. If they're lost, stored secret headers and channel configs can't be read, even from a backup.
 
 **Images:** if the GHCR packages are private, run `docker login ghcr.io -u <github user>` once on the server, with a token that can only read packages.
 

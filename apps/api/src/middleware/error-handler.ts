@@ -51,6 +51,10 @@ export function toAppError(err: unknown): AppError {
   };
   if (e.type === 'entity.parse.failed') return new AppError('VALIDATION_FAILED', 'The body is not valid JSON');
   if (e.type === 'entity.too.large') return new AppError('PAYLOAD_TOO_LARGE', 'The body is too large');
+  // body-parser's other client errors (an unknown Content-Encoding, an aborted upload) are the client's.
+  if (typeof e.type === 'string' && /^(encoding|charset|request)\./.test(e.type)) {
+    return new AppError('VALIDATION_FAILED', 'The body could not be read');
+  }
   if (isDatabaseUnavailable(e.code, e.message)) {
     return new AppError('SERVICE_UNAVAILABLE', 'Temporarily unavailable, please retry');
   }

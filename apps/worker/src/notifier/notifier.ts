@@ -79,6 +79,7 @@ const WEBHOOK_EVENTS: Record<AlertKind, string> = {
   reminder: 'monitor.still_down',
   ssl_expiring: 'certificate.expiring',
   slow: 'monitor.slow',
+  domain_expiring: 'domain.expiring',
 };
 
 /**
@@ -186,6 +187,7 @@ export function createNotifier(deps: NotifierDeps) {
       ...(p.incident && { incident: { ...p.incident, message: p.check?.message ?? null } }),
       ...(p.certificate && { certificate: p.certificate }),
       ...(p.slow && { slow: p.slow }),
+      ...(p.domain && { domain: p.domain }),
     };
   }
 
@@ -281,6 +283,10 @@ export function createNotifier(deps: NotifierDeps) {
           UPDATE alert_deliveries AS d SET status = 'failed', locked_until = NULL, last_error = ${error}
           WHERE ${fenced(final)}
         `.execute(trx);
+        // A push subscription the browser dropped: stop sending there, and say why on the channels page.
+        if (result.disableChannel) {
+          await trx.updateTable('alert_channels').set({ enabled: false }).where('id', '=', channelId).execute();
+        }
         // One failed message is one strike, however many deliveries it carried.
         const channel = await trx
           .updateTable('alert_channels')

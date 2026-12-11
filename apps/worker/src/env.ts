@@ -73,6 +73,32 @@ const EnvSchema = z
         }, 'Put the token in the path, not as user:password@')
         .optional(),
     ),
+    // Web push (section M13 F). Both keys or neither; generate the pair with `npx web-push generate-vapid-keys`.
+    // The public key is also given to the API (VAPID_PUBLIC_KEY there). The subject is a mailto: or
+    // https: contact the push services can use if our pushes misbehave.
+    VAPID_PUBLIC_KEY: z.preprocess(
+      (v) => (v === '' ? undefined : v),
+      z
+        .string()
+        .regex(/^[A-Za-z0-9_-]{80,100}$/)
+        .optional(),
+    ),
+    VAPID_PRIVATE_KEY: z.preprocess(
+      (v) => (v === '' ? undefined : v),
+      z
+        .string()
+        .regex(/^[A-Za-z0-9_-]{40,50}$/)
+        .optional(),
+    ),
+    VAPID_SUBJECT: z.preprocess(
+      (v) => (v === '' ? undefined : v),
+      z
+        .string()
+        .regex(/^(mailto:[^\s@]+@[^\s@]+|https:\/\/\S+)$/, 'Use mailto:you@example.com or an https:// URL')
+        .optional(),
+    ),
+    // Domain expiry (section M13 E): IANA's list of RDAP servers. Tests point it at the mock target.
+    RDAP_BOOTSTRAP_URL: z.url({ protocol: /^https?$/ }).default('https://data.iana.org/rdap/dns.json'),
     // Set by the Docker images (section M12). Never set it yourself.
     WATCHDOG_IMAGE: z.stringbool().default(false),
   })
@@ -81,6 +107,11 @@ const EnvSchema = z
     // development and test relax the SSRF and key guards, so a deployed image refuses them even if
     // .env.production says otherwise.
     if (e.WATCHDOG_IMAGE && e.NODE_ENV !== 'production') refuse('NODE_ENV', 'Must be production in a Docker image');
+    const vapidKeys = [e.VAPID_PUBLIC_KEY, e.VAPID_PRIVATE_KEY].filter(Boolean).length;
+    if (vapidKeys === 1) refuse('VAPID_PRIVATE_KEY', 'Set VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY together, or neither');
+    if (vapidKeys === 2 && !e.VAPID_SUBJECT) {
+      refuse('VAPID_SUBJECT', 'Required with VAPID keys: mailto:you@example.com or an https:// URL');
+    }
     if (e.NODE_ENV !== 'production') return;
     const smtp = smtpUrlProblem(e.SMTP_URL);
     if (smtp) refuse('SMTP_URL', smtp);
@@ -96,6 +127,7 @@ const EnvSchema = z
     // Links in alerts (feedback, channel verification) are built from APP_URL and carry signed tokens.
     if (!isHttps(e.APP_URL)) refuse('APP_URL', 'Must be https:// in production');
     if (!isHttps(e.TELEGRAM_API_BASE)) refuse('TELEGRAM_API_BASE', 'Must be https:// in production');
+    if (!isHttps(e.RDAP_BOOTSTRAP_URL)) refuse('RDAP_BOOTSTRAP_URL', 'Must be https:// in production');
   });
 
 export type Env = z.infer<typeof EnvSchema>;

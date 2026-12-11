@@ -1,5 +1,6 @@
 import {
   FAILURE_REASON_TEXT,
+  monitorTarget,
   STATS_RANGES,
   SUSPENDED_REASON_TEXT,
   type MonitorDto,
@@ -10,6 +11,8 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { BadgeCard } from '~/components/badge-card';
 import { CertificateCard } from '~/components/certificate-card';
+import { HeartbeatCard, PingsSection, scheduleText } from '~/components/heartbeat-card';
+import { SiteChecksCard } from '~/components/site-checks-card';
 import { ArrowLeftIcon, PauseIcon, PlayIcon, TrashIcon } from '~/components/icons';
 import { IncidentLine } from '~/components/incident-line';
 import { PhaseBreakdown } from '~/components/phase-breakdown';
@@ -52,10 +55,17 @@ export default function MonitorDetail() {
           <IncidentsSection id={id} timeZone={timeZone} />
         </div>
         <div className="space-y-6">
-          <CertificateCard certificate={m.certificate} warnDays={m.sslWarnDays} timeZone={timeZone} />
+          {m.type === 'heartbeat' && <HeartbeatCard monitor={m} timeZone={timeZone} />}
+          {m.type === 'http' && (
+            <>
+              <CertificateCard certificate={m.certificate} warnDays={m.sslWarnDays} timeZone={timeZone} />
+              <SiteChecksCard id={id} timeZone={timeZone} />
+            </>
+          )}
           <BadgeCard monitor={m} />
         </div>
       </div>
+      {m.type === 'heartbeat' && <PingsSection id={id} timeZone={timeZone} />}
       <RecentChecks id={id} timeZone={timeZone} />
     </div>
   );
@@ -80,9 +90,15 @@ function Header({ monitor: m, timeZone }: { monitor: MonitorDto; timeZone: strin
             <StatusBadge status={displayStatus(m)} size="lg" />
           </div>
           <p className="num truncate text-sm text-muted">
-            <a href={m.url} target="_blank" rel="noreferrer noopener" className="hover:underline">
-              {m.url}
-            </a>
+            {m.type === 'http' ? (
+              <a href={m.url} target="_blank" rel="noreferrer noopener" className="hover:underline">
+                {m.url}
+              </a>
+            ) : m.type === 'tcp' ? (
+              <>TCP {monitorTarget(m)}</>
+            ) : (
+              <>Heartbeat: expects a ping {scheduleText(m.heartbeat.schedule)}</>
+            )}
           </p>
           <p className="text-sm text-muted">
             {m.lastCheckedAt ? (
@@ -91,7 +107,11 @@ function Header({ monitor: m, timeZone }: { monitor: MonitorDto; timeZone: strin
               'Not checked yet'
             )}
             {region && region !== 'primary' && <> · measured from {region[0]?.toUpperCase() + region.slice(1)}</>}
-            {' · '}every {m.intervalSeconds < 60 ? `${m.intervalSeconds} s` : `${m.intervalSeconds / 60} min`}
+            {m.type !== 'heartbeat' && (
+              <>
+                {' · '}every {m.intervalSeconds < 60 ? `${m.intervalSeconds} s` : `${m.intervalSeconds / 60} min`}
+              </>
+            )}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">

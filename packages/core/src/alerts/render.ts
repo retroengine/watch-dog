@@ -125,6 +125,21 @@ export function renderAlert(kind: AlertKind, p: AlertPayload, ctx: RenderContext
         links: [{ label: 'View the monitor', url: `${ctx.appUrl}/monitors/${p.monitor.id}` }],
       };
     }
+    case 'domain_expiring': {
+      const d = p.domain;
+      const name = d?.name ?? hostOf(p.monitor.url) ?? p.monitor.name;
+      const when = !d ? 'soon' : d.daysLeft <= 0 ? 'today' : d.daysLeft === 1 ? 'in 1 day' : `in ${d.daysLeft} days`;
+      return {
+        title: `[DOMAIN] ${name} expires ${when}`,
+        lines: [
+          `Monitor: ${p.monitor.name}`,
+          ...(d ? [`Expires on: ${day(d.expiresAt, tz)}`] : []),
+          ...(d?.registrar ? [`Registrar: ${d.registrar}`] : []),
+          'Renew the domain before it expires, or the site and its email stop working.',
+        ],
+        links: [{ label: 'View the monitor', url: `${ctx.appUrl}/monitors/${p.monitor.id}` }],
+      };
+    }
     case 'slow': {
       const recent = p.slow?.recentMs ?? (p.check?.totalMs != null ? [p.check.totalMs] : []);
       const average = recent.length > 0 ? recent.reduce((a, b) => a + b, 0) / recent.length : null;

@@ -8,6 +8,8 @@ describe('routeLabel', () => {
     );
     expect(routeLabel('/api/health', '/health')).toBe('/api/health');
     expect(routeLabel('/badge/AbCdEfGh12345678.svg', '/:publicId.svg')).toBe('/badge/:publicId.svg');
+    // A heartbeat token is a credential: the label keeps the template only.
+    expect(routeLabel(`/hb/${'k'.repeat(43)}/fail`, '/:token/fail')).toBe('/hb/:token/fail');
     expect(routeLabel('/api/auth/sign-in/email', '/api/auth/*splat')).toBe('/api/auth/*splat');
   });
 

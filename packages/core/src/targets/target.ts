@@ -107,7 +107,15 @@ export function parseTarget(raw: string, policy: TargetPolicy): URL {
   if (!policy.allowAnyPort && !ALLOWED_PORTS.has(port)) {
     throw new TargetNotAllowedError(`Port ${port} is not allowed`);
   }
-  const host = hostOf(url);
+  assertHostAllowed(hostOf(url), policy);
+  return url;
+}
+
+/**
+ * The host rules every target shares: no empty, local or blocked names, and IP literals checked here,
+ * because Node never calls `lookup` for them. `host` is in hostOf's form.
+ */
+function assertHostAllowed(host: string, policy: TargetPolicy): void {
   if (
     host === '' ||
     host === 'localhost' ||
@@ -119,7 +127,32 @@ export function parseTarget(raw: string, policy: TargetPolicy): URL {
   if (net.isIP(host) && !isAllowedAddress(host, policy)) {
     throw new TargetNotAllowedError('Private, local and reserved addresses are not allowed');
   }
-  return url;
+}
+
+/** A TCP target after validation: the host in hostOf's form and the port. */
+export type TcpTarget = { host: string; port: number };
+
+/**
+ * Validates a TCP port check's target (section M13 B) before any network activity. Any port is allowed
+ * (the per-user and per-host port limits keep this from being a port scanner), but the host follows the
+ * same rules as a URL's. The host goes through the WHATWG URL parser, so `0x7f.1` is already `127.0.0.1`
+ * and an internationalised name is already punycode when the rules see it.
+ */
+export function parseTcpTarget(rawHost: string, port: number, policy: TargetPolicy): TcpTarget {
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new TargetNotAllowedError('Not a valid port');
+  const trimmed = rawHost.trim();
+  if (trimmed === '' || /[\s/?#@[\]]/.test(trimmed)) throw new TargetNotAllowedError('Not a valid host');
+  let url: URL;
+  try {
+    url = new URL(`http://${net.isIPv6(trimmed) ? `[${trimmed}]` : trimmed}/`);
+  } catch {
+    throw new TargetNotAllowedError('Not a valid host');
+  }
+  // A colon in a name that isn't an IPv6 address was a port; ports go in their own field.
+  if (url.port !== '' || url.pathname !== '/') throw new TargetNotAllowedError('Not a valid host');
+  const host = hostOf(url);
+  assertHostAllowed(host, policy);
+  return { host, port };
 }
 
 /** The host to check: lower-case, without IPv6 brackets or a trailing dot (`localhost.` is `localhost`). */

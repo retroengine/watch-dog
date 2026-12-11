@@ -1,4 +1,4 @@
-import type { MonitorDto } from '@watchdog/shared';
+import type { HttpMonitorDto } from '@watchdog/shared';
 import { describe, expect, it } from 'vitest';
 import {
   formValuesFrom,
@@ -11,7 +11,7 @@ import {
   valueToText,
 } from './monitor-form';
 
-const dto = (overrides: Partial<MonitorDto> = {}): MonitorDto => {
+const dto = (overrides: Partial<HttpMonitorDto> = {}): HttpMonitorDto => {
   const base = newFormValues();
   return {
     id: 'a3b1c2d4-0000-4000-8000-000000000001',

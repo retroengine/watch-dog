@@ -67,7 +67,7 @@ async function findOwned(db: Db, userId: string, id: string): Promise<ChannelRow
 }
 
 /** Locks the profile row (serialising quota checks, section 16.5) and checks plan and count. */
-async function assertMayAddChannel(trx: Db, userId: string, type: ChannelType): Promise<void> {
+export async function assertMayAddChannel(trx: Db, userId: string, type: ChannelType): Promise<void> {
   const plan = await trx
     .selectFrom('profiles')
     .innerJoin('plans', 'plans.id', 'profiles.plan_id')
@@ -86,7 +86,7 @@ async function assertMayAddChannel(trx: Db, userId: string, type: ChannelType): 
   if (count >= MAX_CHANNELS) throw new AppError('QUOTA_EXCEEDED', `You can have up to ${MAX_CHANNELS} channels.`);
 }
 
-async function insertChannel(
+export async function insertChannel(
   trx: Db,
   keys: KeyRing,
   values: { userId: string; label: string; config: ChannelConfig; verified: boolean },

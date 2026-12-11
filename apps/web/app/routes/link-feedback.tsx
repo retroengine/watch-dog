@@ -12,6 +12,7 @@ const KIND_TEXT: Record<string, string> = {
   reminder: 'the reminder',
   ssl_expiring: 'the certificate warning',
   slow: 'the slow-response alert',
+  domain_expiring: 'the domain warning',
 };
 
 // Framework-required default export. "Was this alert useful?" from a link in the alert; the answer needs a
@@ -39,8 +40,8 @@ export default function FeedbackLink() {
     <>
       <h1 className="text-xl font-semibold">Was this alert useful?</h1>
       <p className="mt-2 text-sm text-muted">
-        About {KIND_TEXT[info.data.kind] ?? 'the alert'} for <strong className="text-text">{info.data.monitorName}</strong>.
-        Your answer helps us tune what we send.
+        About {KIND_TEXT[info.data.kind] ?? 'the alert'} for{' '}
+        <strong className="text-text">{info.data.monitorName}</strong>. Your answer helps us tune what we send.
       </p>
       {answered !== null && (
         <div className="mt-4">

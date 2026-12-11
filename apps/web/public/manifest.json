@@ -1,0 +1,11 @@
+{
+  "name": "Watchdog",
+  "short_name": "Watchdog",
+  "description": "Website, API and cron job monitoring.",
+  "start_url": "/dashboard",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#5136e0",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

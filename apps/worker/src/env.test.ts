@@ -17,6 +17,30 @@ describe('worker loadEnv', () => {
     expect(loadEnv(production)).toMatchObject({ NODE_ENV: 'production', WORKER_ROLES: ['engine', 'notifier', 'jobs'] });
   });
 
+  it('takes the VAPID keys as a pair, with a contact subject, and allows a subject alone', () => {
+    const publicKey = 'B'.repeat(87);
+    const privateKey = 'p'.repeat(43);
+    expect(loadEnv({ ...production, VAPID_SUBJECT: 'mailto:ops@example.in' }).VAPID_PUBLIC_KEY).toBeUndefined();
+    expect(() => loadEnv({ ...production, VAPID_PUBLIC_KEY: publicKey })).toThrow(/VAPID_PRIVATE_KEY: Set/);
+    expect(() => loadEnv({ ...production, VAPID_PUBLIC_KEY: publicKey, VAPID_PRIVATE_KEY: privateKey })).toThrow(
+      /VAPID_SUBJECT: Required/,
+    );
+    const env = loadEnv({
+      ...production,
+      VAPID_PUBLIC_KEY: publicKey,
+      VAPID_PRIVATE_KEY: privateKey,
+      VAPID_SUBJECT: 'https://watchdog.example/contact',
+    });
+    expect(env.VAPID_SUBJECT).toBe('https://watchdog.example/contact');
+  });
+
+  it('refuses a plain-HTTP RDAP bootstrap URL in production', () => {
+    expect(loadEnv(production).RDAP_BOOTSTRAP_URL).toBe('https://data.iana.org/rdap/dns.json');
+    expect(() => loadEnv({ ...production, RDAP_BOOTSTRAP_URL: 'http://data.iana.org/rdap/dns.json' })).toThrow(
+      /RDAP_BOOTSTRAP_URL: Must be https/,
+    );
+  });
+
   it('refuses plain smtp:// in production, where STARTTLS can be stripped', () => {
     expect(() => loadEnv({ ...production, SMTP_URL: 'smtp://smtp.example.in:587' })).toThrow(/SMTP_URL: Must be smtps/);
   });

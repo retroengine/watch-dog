@@ -2,7 +2,7 @@ import type { Db } from '@watchdog/db';
 import type { FailureReason } from '@watchdog/shared';
 import { sql } from 'kysely';
 
-export const ALERT_KINDS = ['down', 'recovered', 'reminder', 'ssl_expiring', 'slow'] as const;
+export const ALERT_KINDS = ['down', 'recovered', 'reminder', 'ssl_expiring', 'slow', 'domain_expiring'] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
 
 /** NOTIFY channel that wakes the notifier (M7). The outbox rows are the truth; this is only a wake-up. */
@@ -32,6 +32,8 @@ export type AlertPayload = {
   certificate?: { daysLeft: number; threshold: number; validTo: string; issuer?: string };
   /** The slow streak that raised a `slow` alert: the threshold and the streak's response times. */
   slow?: { thresholdMs: number | null; recentMs: number[] };
+  /** The registration that raised a `domain_expiring` alert (section M13 E), as RDAP reported it. */
+  domain?: { name: string; daysLeft: number; threshold: number; expiresAt: string; registrar: string | null };
 };
 
 export type AlertToSend = {

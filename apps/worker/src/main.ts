@@ -23,10 +23,12 @@ import { newStats } from './engine/types';
 import { loadEnv } from './env';
 import { schedule } from './jobs/cron';
 import { doctorJob } from './jobs/doctor';
+import { createDomainJob } from './jobs/domains';
 import { ensurePartitions } from './jobs/partitions';
 import { remindersJob } from './jobs/reminders';
 import { retentionJob, testRunRetentionJob } from './jobs/retention';
 import { dailyRollupJob, hourlyRollupJob } from './jobs/rollups';
+import { securityScanJob } from './jobs/security-scans';
 import { createWorkerMetrics } from './metrics';
 import { createNotifier } from './notifier/notifier';
 import { startTelegramLinker } from './notifier/telegram-linker';
@@ -164,8 +166,29 @@ if (env.WORKER_ROLES.includes('jobs')) {
     },
     { session: true },
   );
+  // Site checks (section M13 D and E): hourly for whatever wasn't checked in the last day, so each site is
+  // checked daily and a new monitor within the hour. Network first, then short writes: no transaction.
+  const scans = schedule(
+    '40 * * * *',
+    'security-scans',
+    { db, logger },
+    async (conn, d) => {
+      await securityScanJob(conn, { ...d, probe });
+    },
+    { session: true },
+  );
+  const domainJob = createDomainJob({ db, logger, probe, bootstrapUrl: env.RDAP_BOOTSTRAP_URL });
+  const domains = schedule(
+    '50 * * * *',
+    'domain-expiry',
+    { db, logger },
+    async (conn) => {
+      await domainJob(conn);
+    },
+    { session: true },
+  );
   running.push(
-    ...[partitions, reminders, hourly, daily, retention, testRuns, doctor].map((cron) => ({
+    ...[partitions, reminders, hourly, daily, retention, testRuns, doctor, scans, domains].map((cron) => ({
       stop: async () => cron.stop(),
     })),
   );
@@ -185,6 +208,12 @@ if (env.WORKER_ROLES.includes('notifier')) {
       mailer,
       telegram,
       fakeProvidersUrl: env.FAKE_PROVIDERS_URL,
+      push:
+        env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY && env.VAPID_SUBJECT
+          ? {
+              vapid: { subject: env.VAPID_SUBJECT, publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY },
+            }
+          : null,
     },
   });
   running.push(notifier.start(env.DATABASE_URL));

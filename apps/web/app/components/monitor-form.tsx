@@ -1,12 +1,13 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
+  HEADER_OPS,
   HTTP_METHODS,
+  HttpMonitorForm as MonitorFormSchema,
   JSON_OPS,
-  MonitorForm as MonitorFormSchema,
   worstCaseDetectSeconds,
+  type HttpMonitorFormInput as MonitorFormInput,
+  type HttpMonitorFormValues as MonitorFormValues,
   type MaskedHeader,
-  type MonitorFormInput,
-  type MonitorFormValues,
 } from '@watchdog/shared';
 import { useEffect, useState, type ReactNode } from 'react';
 import {
@@ -29,9 +30,10 @@ import { PlayIcon, PlusIcon, TrashIcon } from './icons';
 import { TestResultPanel } from './test-result-panel';
 import { Button, Field, inputClass, LabeledInput, Notice } from './ui';
 
-const INTERVALS = [30, 60, 120, 300, 600, 900, 1800, 3600];
+export const INTERVALS = [30, 60, 120, 300, 600, 900, 1800, 3600];
 const TIMEOUTS = [2000, 5000, 10_000, 15_000, 20_000, 30_000];
-const intervalLabel = (s: number) => (s < 60 ? `${s} seconds` : s < 3600 ? `${s / 60} minute${s === 60 ? '' : 's'}` : '1 hour');
+export const intervalLabel = (s: number) =>
+  s < 60 ? `${s} seconds` : s < 3600 ? `${s / 60} minute${s === 60 ? '' : 's'}` : '1 hour';
 
 type Props = {
   defaultValues: MonitorFormValues;
@@ -104,7 +106,12 @@ export function MonitorForm({ defaultValues, storedSecrets = [], submitLabel, on
           />
           <Field label="Check every" error={errors.intervalSeconds?.message}>
             {(id, describedBy) => (
-              <select id={id} aria-describedby={describedBy} className={inputClass} {...register('intervalSeconds', { valueAsNumber: true })}>
+              <select
+                id={id}
+                aria-describedby={describedBy}
+                className={inputClass}
+                {...register('intervalSeconds', { valueAsNumber: true })}
+              >
                 {INTERVALS.map((s) => (
                   <option key={s} value={s} disabled={s < me.plan.minIntervalSeconds}>
                     {intervalLabel(s)}
@@ -155,7 +162,17 @@ type SectionProps = {
 };
 
 /** A collapsible fieldset that opens itself when it holds an error, so no error is ever hidden. */
-function Section({ title, open = false, hasErrors = false, children }: { title: string; open?: boolean; hasErrors?: boolean; children: ReactNode }) {
+export function Section({
+  title,
+  open = false,
+  hasErrors = false,
+  children,
+}: {
+  title: string;
+  open?: boolean;
+  hasErrors?: boolean;
+  children: ReactNode;
+}) {
   const [isOpen, setOpen] = useState(open);
   useEffect(() => {
     if (hasErrors) setOpen(true);
@@ -178,13 +195,23 @@ function Section({ title, open = false, hasErrors = false, children }: { title: 
   );
 }
 
-function RequestSection({ register, control, errors, storedSecrets }: SectionProps & { storedSecrets: MaskedHeader[] }) {
+function RequestSection({
+  register,
+  control,
+  errors,
+  storedSecrets,
+}: SectionProps & { storedSecrets: MaskedHeader[] }) {
   const headers = useFieldArray({ control, name: 'config.headers' });
   const secrets = useFieldArray({ control, name: 'secretHeaders' });
   const method = useWatch({ control, name: 'config.method' });
   const masked = new Map(storedSecrets.map((h) => [h.name.toLowerCase(), h.value]));
   return (
-    <Section title="Request" hasErrors={Boolean(errors.config?.method || errors.config?.headers || errors.config?.body || errors.secretHeaders)}>
+    <Section
+      title="Request"
+      hasErrors={Boolean(
+        errors.config?.method || errors.config?.headers || errors.config?.body || errors.secretHeaders,
+      )}
+    >
       <Field label="Method">
         {(id) => (
           <select id={id} className={`${inputClass} sm:w-40`} {...register('config.method')}>
@@ -199,8 +226,18 @@ function RequestSection({ register, control, errors, storedSecrets }: SectionPro
         <p className="text-sm font-medium">Headers</p>
         {headers.fields.map((f, i) => (
           <div key={f.id} className="grid grid-cols-[1fr_1fr_auto] gap-2">
-            <input aria-label={`Header ${i + 1} name`} placeholder="Accept" className={`${inputClass} num`} {...register(`config.headers.${i}.name`)} />
-            <input aria-label={`Header ${i + 1} value`} placeholder="application/json" className={`${inputClass} num`} {...register(`config.headers.${i}.value`)} />
+            <input
+              aria-label={`Header ${i + 1} name`}
+              placeholder="Accept"
+              className={`${inputClass} num`}
+              {...register(`config.headers.${i}.name`)}
+            />
+            <input
+              aria-label={`Header ${i + 1} value`}
+              placeholder="application/json"
+              className={`${inputClass} num`}
+              {...register(`config.headers.${i}.value`)}
+            />
             <Button variant="ghost" aria-label={`Remove header ${i + 1}`} onClick={() => headers.remove(i)}>
               <TrashIcon />
             </Button>
@@ -219,7 +256,12 @@ function RequestSection({ register, control, errors, storedSecrets }: SectionPro
         </p>
         {secrets.fields.map((f, i) => (
           <div key={f.id} className="grid grid-cols-[1fr_1fr_auto] gap-2">
-            <input aria-label={`Secret header ${i + 1} name`} placeholder="Authorization" className={`${inputClass} num`} {...register(`secretHeaders.${i}.name`)} />
+            <input
+              aria-label={`Secret header ${i + 1} name`}
+              placeholder="Authorization"
+              className={`${inputClass} num`}
+              {...register(`secretHeaders.${i}.name`)}
+            />
             <Controller
               control={control}
               name={`secretHeaders.${i}.value`}
@@ -245,7 +287,13 @@ function RequestSection({ register, control, errors, storedSecrets }: SectionPro
             </Button>
           </div>
         ))}
-        <FieldError message={errors.secretHeaders?.message ?? errors.secretHeaders?.root?.message ?? firstArrayError(errors.secretHeaders)} />
+        <FieldError
+          message={
+            errors.secretHeaders?.message ??
+            errors.secretHeaders?.root?.message ??
+            firstArrayError(errors.secretHeaders)
+          }
+        />
         <Button variant="ghost" onClick={() => secrets.append({ name: '', value: '' })}>
           <PlusIcon size={14} /> Add secret header
         </Button>
@@ -254,7 +302,13 @@ function RequestSection({ register, control, errors, storedSecrets }: SectionPro
       {method !== 'GET' && method !== 'HEAD' && (
         <Field label="Request body" error={errors.config?.body?.message}>
           {(id, describedBy) => (
-            <textarea id={id} aria-describedby={describedBy} rows={4} className={`${inputClass} num`} {...register('config.body')} />
+            <textarea
+              id={id}
+              aria-describedby={describedBy}
+              rows={4}
+              className={`${inputClass} num`}
+              {...register('config.body')}
+            />
           )}
         </Field>
       )}
@@ -264,10 +318,22 @@ function RequestSection({ register, control, errors, storedSecrets }: SectionPro
 
 function ChecksSection({ register, control, errors }: SectionProps) {
   const assertions = useFieldArray({ control, name: 'config.jsonAssertions' });
+  const headerRules = useFieldArray({ control, name: 'config.headerAssertions' });
   const followRedirects = useWatch({ control, name: 'config.followRedirects' });
   const c = errors.config;
   return (
-    <Section title="What counts as up" hasErrors={Boolean(c?.expectedStatus || c?.keyword || c?.jsonAssertions || c?.expectFinalUrl || c?.maxRedirects)}>
+    <Section
+      title="What counts as up"
+      hasErrors={Boolean(
+        c?.expectedStatus ||
+        c?.keyword ||
+        c?.jsonAssertions ||
+        c?.headerAssertions ||
+        c?.jsonSchema ||
+        c?.expectFinalUrl ||
+        c?.maxRedirects,
+      )}
+    >
       <Controller
         control={control}
         name="config.expectedStatus"
@@ -278,7 +344,13 @@ function ChecksSection({ register, control, errors }: SectionProps) {
             error={c?.expectedStatus?.message ?? firstArrayError(c?.expectedStatus)}
           >
             {(id, describedBy) => (
-              <StatusListInput id={id} describedBy={describedBy} value={field.value ?? []} onChange={field.onChange} onBlur={field.onBlur} />
+              <StatusListInput
+                id={id}
+                describedBy={describedBy}
+                value={field.value ?? []}
+                onChange={field.onChange}
+                onBlur={field.onBlur}
+              />
             )}
           </Field>
         )}
@@ -288,18 +360,34 @@ function ChecksSection({ register, control, errors }: SectionProps) {
 
       <div className="space-y-2">
         <p className="text-sm font-medium">JSON rules</p>
-        <p className="text-xs text-muted">For APIs: the response must be JSON and every rule must hold. Paths look like data.items[0].status.</p>
+        <p className="text-xs text-muted">
+          For APIs: the response must be JSON and every rule must hold. Paths look like data.items[0].status.
+        </p>
         {assertions.fields.map((f, i) => (
           <div key={f.id} className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_9rem_1fr_auto]">
-            <input aria-label={`Rule ${i + 1} path`} placeholder="status" className={`${inputClass} num`} {...register(`config.jsonAssertions.${i}.path`)} />
-            <select aria-label={`Rule ${i + 1} operator`} className={inputClass} {...register(`config.jsonAssertions.${i}.op`)}>
+            <input
+              aria-label={`Rule ${i + 1} path`}
+              placeholder="status"
+              className={`${inputClass} num`}
+              {...register(`config.jsonAssertions.${i}.path`)}
+            />
+            <select
+              aria-label={`Rule ${i + 1} operator`}
+              className={inputClass}
+              {...register(`config.jsonAssertions.${i}.op`)}
+            >
               {JSON_OPS.map((op) => (
                 <option key={op} value={op}>
                   {op.replace('_', ' ')}
                 </option>
               ))}
             </select>
-            <input aria-label={`Rule ${i + 1} value`} placeholder='"ok", 5, true' className={`${inputClass} num`} {...register(`config.jsonAssertions.${i}.value`)} />
+            <input
+              aria-label={`Rule ${i + 1} value`}
+              placeholder='"ok", 5, true'
+              className={`${inputClass} num`}
+              {...register(`config.jsonAssertions.${i}.value`)}
+            />
             <Button variant="ghost" aria-label={`Remove rule ${i + 1}`} onClick={() => assertions.remove(i)}>
               <TrashIcon />
             </Button>
@@ -310,6 +398,60 @@ function ChecksSection({ register, control, errors }: SectionProps) {
           <PlusIcon size={14} /> Add rule
         </Button>
       </div>
+
+      <div className="space-y-2">
+        <p className="text-sm font-medium">Response header rules</p>
+        <p className="text-xs text-muted">Header names are matched in any case. "exists" and "absent" need no value.</p>
+        {headerRules.fields.map((f, i) => (
+          <div key={f.id} className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_9rem_1fr_auto]">
+            <input
+              aria-label={`Header rule ${i + 1} name`}
+              placeholder="Content-Type"
+              className={`${inputClass} num`}
+              {...register(`config.headerAssertions.${i}.name`)}
+            />
+            <select
+              aria-label={`Header rule ${i + 1} operator`}
+              className={inputClass}
+              {...register(`config.headerAssertions.${i}.op`)}
+            >
+              {HEADER_OPS.map((op) => (
+                <option key={op} value={op}>
+                  {op === 'not_exists' ? 'absent' : op}
+                </option>
+              ))}
+            </select>
+            <input
+              aria-label={`Header rule ${i + 1} value`}
+              placeholder="application/json"
+              className={`${inputClass} num`}
+              {...register(`config.headerAssertions.${i}.value`, {
+                setValueAs: (v: string | null) => (v === '' ? null : v),
+              })}
+            />
+            <Button variant="ghost" aria-label={`Remove header rule ${i + 1}`} onClick={() => headerRules.remove(i)}>
+              <TrashIcon />
+            </Button>
+          </div>
+        ))}
+        <FieldError message={firstArrayError(c?.headerAssertions)} />
+        <Button variant="ghost" onClick={() => headerRules.append({ name: '', op: 'contains', value: null })}>
+          <PlusIcon size={14} /> Add header rule
+        </Button>
+      </div>
+
+      <Controller
+        control={control}
+        name="config.jsonSchema"
+        render={({ field }) => (
+          <JsonSchemaInput
+            value={field.value ?? null}
+            onChange={field.onChange}
+            onBlur={field.onBlur}
+            serverError={(c?.jsonSchema as { message?: string } | undefined)?.message}
+          />
+        )}
+      />
 
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="flex items-center gap-2 text-sm">
@@ -347,7 +489,11 @@ function KeywordFields({ control, register, errors }: SectionProps) {
         field.value ? (
           <div className="space-y-3 rounded-lg border border-border p-3">
             <div className="grid gap-3 sm:grid-cols-[1fr_12rem]">
-              <LabeledInput label="Text on the page" error={errors.config?.keyword?.text?.message} {...register('config.keyword.text')} />
+              <LabeledInput
+                label="Text on the page"
+                error={errors.config?.keyword?.text?.message}
+                {...register('config.keyword.text')}
+              />
               <Field label="Up when the text is">
                 {(id) => (
                   <select id={id} className={inputClass} {...register('config.keyword.mode')}>
@@ -357,17 +503,27 @@ function KeywordFields({ control, register, errors }: SectionProps) {
                 )}
               </Field>
             </div>
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" {...register('config.keyword.caseSensitive')} /> Match upper and lower case exactly
+                <input type="checkbox" {...register('config.keyword.caseSensitive')} /> Match upper and lower case
+                exactly
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" {...register('config.keyword.regex')} /> Regular expression
               </label>
               <Button variant="ghost" onClick={() => field.onChange(null)}>
                 Remove
               </Button>
             </div>
+            <p className="text-xs text-muted">
+              Regular expressions run on RE2: up to 200 characters, without backreferences or lookarounds.
+            </p>
           </div>
         ) : (
-          <Button variant="ghost" onClick={() => field.onChange({ text: '', mode: 'present', caseSensitive: false })}>
+          <Button
+            variant="ghost"
+            onClick={() => field.onChange({ text: '', mode: 'present', caseSensitive: false, regex: false })}
+          >
             <PlusIcon size={14} /> Check for text on the page
           </Button>
         )
@@ -389,10 +545,19 @@ function ToleranceSection({ register, control, errors }: SectionProps) {
   return (
     <Section
       title="Tolerance and timing"
-      hasErrors={Boolean(errors.failureThreshold || errors.recoveryThreshold || errors.retryDelaySeconds || errors.timeoutMs || errors.slowThresholdMs || errors.apdexTMs)}
+      hasErrors={Boolean(
+        errors.failureThreshold ||
+        errors.recoveryThreshold ||
+        errors.retryDelaySeconds ||
+        errors.timeoutMs ||
+        errors.slowThresholdMs ||
+        errors.apdexTMs,
+      )}
     >
       <p role="status" className="rounded-lg bg-accent-soft px-3 py-2 text-sm">
-        {seconds === null ? 'Fill in the numbers to see how fast you will hear about an outage.' : `You'll know within ${formatApprox(seconds)} of an outage.`}
+        {seconds === null
+          ? 'Fill in the numbers to see how fast you will hear about an outage.'
+          : `You'll know within ${formatApprox(seconds)} of an outage.`}
       </p>
       <div className="grid gap-4 sm:grid-cols-2">
         <LabeledInput
@@ -477,49 +642,52 @@ function ToleranceSection({ register, control, errors }: SectionProps) {
 }
 
 function AlertsSection({ control }: { control: SectionProps['control'] }) {
-  const channels = useChannels();
-  const usable = channels.data?.filter((c) => c.verifiedAt !== null && c.enabled) ?? [];
   return (
     <Section title="Alerts">
       <Controller
         control={control}
         name="channelIds"
-        render={({ field }) => {
-          const selected = new Set(field.value ?? []);
-          return (
-            <div className="space-y-2">
-              <p className="text-sm text-muted">Send alerts for this monitor to:</p>
-              {channels.isPending && <p className="text-sm text-muted">Loading channels…</p>}
-              <ul className="space-y-1.5">
-                {usable.map((c) => (
-                  <li key={c.id}>
-                    <label className="flex items-center gap-2 text-sm">
-                      <input
-                        type="checkbox"
-                        checked={selected.has(c.id)}
-                        onChange={(e) => {
-                          const next = new Set(selected);
-                          if (e.target.checked) next.add(c.id);
-                          else next.delete(c.id);
-                          field.onChange([...next]);
-                        }}
-                      />
-                      {c.label} <span className="num text-xs text-muted">{c.display}</span>
-                    </label>
-                  </li>
-                ))}
-              </ul>
-              <p className="text-xs text-muted">
-                Leave all unticked to use your account email. Only verified channels are listed.{' '}
-                <Link to="/channels" className="text-accent underline underline-offset-2">
-                  Add a channel
-                </Link>
-              </p>
-            </div>
-          );
-        }}
+        render={({ field }) => <ChannelPicker value={field.value ?? []} onChange={field.onChange} />}
       />
     </Section>
+  );
+}
+
+/** Which verified channels get this monitor's alerts. None ticked means the account email. */
+export function ChannelPicker({ value, onChange }: { value: string[]; onChange: (ids: string[]) => void }) {
+  const channels = useChannels();
+  const usable = channels.data?.filter((c) => c.verifiedAt !== null && c.enabled) ?? [];
+  const selected = new Set(value);
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-muted">Send alerts for this monitor to:</p>
+      {channels.isPending && <p className="text-sm text-muted">Loading channels…</p>}
+      <ul className="space-y-1.5">
+        {usable.map((c) => (
+          <li key={c.id}>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={selected.has(c.id)}
+                onChange={(e) => {
+                  const next = new Set(selected);
+                  if (e.target.checked) next.add(c.id);
+                  else next.delete(c.id);
+                  onChange([...next]);
+                }}
+              />
+              {c.label} <span className="num text-xs text-muted">{c.display}</span>
+            </label>
+          </li>
+        ))}
+      </ul>
+      <p className="text-xs text-muted">
+        Leave all unticked to use your account email. Only verified channels are listed.{' '}
+        <Link to="/channels" className="text-accent underline underline-offset-2">
+          Add a channel
+        </Link>
+      </p>
+    </div>
   );
 }
 
@@ -555,7 +723,65 @@ function StatusListInput({
   );
 }
 
-function FieldError({ message }: { message: string | undefined }) {
+/** The JSON Schema as text; it reaches the form only once it parses, and the server compiles it on save. */
+function JsonSchemaInput({
+  value,
+  onChange,
+  onBlur,
+  serverError,
+}: {
+  value: Record<string, unknown> | null;
+  onChange: (v: Record<string, unknown> | null) => void;
+  onBlur: () => void;
+  serverError: string | undefined;
+}) {
+  const [text, setText] = useState(() => (value ? JSON.stringify(value, null, 2) : ''));
+  const [parseError, setParseError] = useState<string | null>(null);
+  return (
+    <Field
+      label="JSON Schema (optional)"
+      hint="The response must match it (JSON Schema draft-07). Remote $ref is never fetched."
+      error={parseError ?? serverError}
+    >
+      {(id, describedBy) => (
+        <textarea
+          id={id}
+          aria-describedby={describedBy}
+          rows={5}
+          className={`${inputClass} num`}
+          placeholder='{ "type": "object", "required": ["status"] }'
+          value={text}
+          onBlur={onBlur}
+          onChange={(e) => {
+            setText(e.target.value);
+            if (e.target.value.trim() === '') {
+              setParseError(null);
+              onChange(null);
+              return;
+            }
+            try {
+              const parsed: unknown = JSON.parse(e.target.value);
+              if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+                setParseError('A schema is a JSON object: { ... }');
+                onChange(e.target.value as never); // not an object: the schema check fails, so the form can't save
+                return;
+              }
+              setParseError(null);
+              onChange(parsed as Record<string, unknown>);
+            } catch {
+              setParseError('Not valid JSON yet');
+              // The text itself, not the last good schema: the form's schema check refuses it, so saving can't
+              // quietly keep an older schema than the one on screen.
+              onChange(e.target.value as never);
+            }
+          }}
+        />
+      )}
+    </Field>
+  );
+}
+
+export function FieldError({ message }: { message: string | undefined }) {
   if (!message) return null;
   return (
     <p role="alert" className="text-xs font-medium text-down">
